@@ -428,6 +428,55 @@ impl SharePointClient {
         }
         self.finish_upload_session(session, data.slice(offset..)).await
     }
+
+    // ── ResourcePath APIs (filenames with % and #) ────────────────────────────
+
+    /// Get file metadata using the `GetByServerRelativePath` endpoint.
+    ///
+    /// Use this instead of [`get_file`](Self::get_file) when the file name or
+    /// folder contains `%`, `#`, or other characters that are percent-encoded in
+    /// the standard `GetByServerRelativeUrl` endpoint and cause a 404 on some
+    /// SharePoint versions.  `decoded_url` should be the unencoded server-relative
+    /// path, e.g. `/sites/test/docs/Q4 #summary.docx`.
+    pub async fn get_file_by_resource_path(&self, decoded_url: &str) -> SpResult<Value> {
+        let path = format!(
+            "/web/GetFileByServerRelativePath(decodedUrl='{}')",
+            enc(decoded_url)
+        );
+        let v = self.get(&path).await?;
+        Ok(unwrap_d(v))
+    }
+
+    /// Get folder metadata using the `GetByServerRelativePath` endpoint.
+    ///
+    /// Use this instead of [`get_folder`](Self::get_folder) when the folder name
+    /// contains `%`, `#`, or other special characters.
+    pub async fn get_folder_by_resource_path(&self, decoded_url: &str) -> SpResult<Value> {
+        let path = format!(
+            "/web/GetFolderByServerRelativePath(decodedUrl='{}')",
+            enc(decoded_url)
+        );
+        let v = self.get(&path).await?;
+        Ok(unwrap_d(v))
+    }
+
+    // ── File binary content update ($value) ───────────────────────────────────
+
+    /// Replace a file's binary content via the `$value` PUT endpoint.
+    ///
+    /// Updates the file bytes in-place.  If versioning is enabled on the library
+    /// a new minor version is created.  File metadata (title, author, etc.) is
+    /// not affected.  The caller must base64-decode the content before passing it.
+    ///
+    /// Use [`upload_file`](Self::upload_file) instead when creating a new file or
+    /// when you want to overwrite the file entry entirely.
+    pub async fn update_file_binary(&self, server_relative_url: &str, data: bytes::Bytes) -> SpResult<Value> {
+        let path = format!(
+            "/web/GetFileByServerRelativeUrl('{}')/$value",
+            enc(server_relative_url)
+        );
+        self.put_bytes(&path, data, "application/octet-stream").await
+    }
 }
 
 fn enc(s: &str) -> String {
@@ -625,5 +674,23 @@ mod tests {
         assert_eq!(parts[4].len(), 12);
         // Version 4 indicator
         assert!(parts[2].starts_with('4'));
+    }
+
+    #[tokio::test]
+    async fn get_file_by_resource_path_uses_decoded_url_endpoint() {
+        let server = MockServer::start().await;
+        // Test verifies the GetByServerRelativePath endpoint is called (not GetByServerRelativeUrl).
+        // The decodedUrl path is kept simple here; in production it may contain '#' or '%' which
+        // SharePoint decodes server-side after reqwest percent-encodes them in transit.
+        Mock::given(method("GET"))
+            .and(path("/_api/web/GetFileByServerRelativePath(decodedUrl='/sites/test/docs/report.docx')"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "d": {"Name": "report.docx", "Length": "2048"}
+            })))
+            .mount(&server).await;
+
+        let client = SharePointClient::new(cfg(&server.uri())).unwrap();
+        let v = client.get_file_by_resource_path("/sites/test/docs/report.docx").await.unwrap();
+        assert_eq!(v["Name"], "report.docx");
     }
 }

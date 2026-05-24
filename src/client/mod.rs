@@ -474,6 +474,120 @@ impl SharePointClient {
         }
         results
     }
+
+    // ── HTTP method overrides (POST + X-HTTP-Method for on-prem compat) ───────
+
+    /// Update a resource using `POST` + `X-HTTP-Method: MERGE`.
+    ///
+    /// Some SharePoint 2010/2013 farms and HTTP proxies reject native `PATCH`
+    /// requests.  Use `merge` as a drop-in replacement for `patch` when
+    /// deploying to those environments.  Like `patch`, this uses `IF-MATCH: *`
+    /// (unconditional overwrite).  For ETag-checked updates use `merge_if_match`.
+    pub async fn merge(&self, path: &str, body: &Value) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .post(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header(header::CONTENT_TYPE, CONTENT_JSON)
+            .header("X-RequestDigest", digest)
+            .header("X-HTTP-Method", "MERGE")
+            .header("IF-MATCH", "*")
+            .json(body);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// Update a resource using `POST` + `X-HTTP-Method: MERGE` with an explicit ETag.
+    ///
+    /// Fails with HTTP 412 if the server-side version does not match `etag`.
+    /// Obtain the current ETag from the `__metadata.etag` field of a prior GET response.
+    pub async fn merge_if_match(&self, path: &str, etag: &str, body: &Value) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .post(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header(header::CONTENT_TYPE, CONTENT_JSON)
+            .header("X-RequestDigest", digest)
+            .header("X-HTTP-Method", "MERGE")
+            .header("IF-MATCH", etag)
+            .json(body);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// Delete a resource using `POST` + `X-HTTP-Method: DELETE`.
+    ///
+    /// Equivalent to `delete` but uses the HTTP method override pattern that
+    /// is required on some older SharePoint farms or proxies that block native
+    /// DELETE requests.
+    pub async fn delete_override(&self, path: &str) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .post(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header("X-RequestDigest", digest)
+            .header("X-HTTP-Method", "DELETE")
+            .header("IF-MATCH", "*")
+            .header(header::CONTENT_LENGTH, "0");
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// PATCH a resource with an explicit ETag for optimistic concurrency control.
+    ///
+    /// Fails with HTTP 412 if the resource has been modified since the ETag was read.
+    /// Use this instead of `patch` when you want to detect concurrent modifications.
+    pub async fn patch_if_match(&self, path: &str, etag: &str, body: &Value) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .patch(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header(header::CONTENT_TYPE, CONTENT_JSON)
+            .header("X-RequestDigest", digest)
+            .header("IF-MATCH", etag)
+            .json(body);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// DELETE a resource with an explicit ETag for optimistic concurrency control.
+    ///
+    /// Fails with HTTP 412 if the resource has been modified since the ETag was read.
+    pub async fn delete_if_match(&self, path: &str, etag: &str) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .delete(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header("X-RequestDigest", digest)
+            .header("IF-MATCH", etag);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// PUT binary data to a SharePoint REST endpoint (e.g. `$value` for file content).
+    pub async fn put_bytes(&self, path: &str, data: bytes::Bytes, content_type: &str) -> SpResult<Value> {
+        let digest = self.request_digest().await?;
+        let url = self.api(path);
+        let rb = self
+            .http
+            .put(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header(header::CONTENT_TYPE, content_type)
+            .header("X-RequestDigest", digest)
+            .body(data);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
 }
 
 /// Strip the verbose OData wrapper and return just the results array or object

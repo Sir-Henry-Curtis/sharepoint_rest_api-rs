@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.8.0)
+## Current State (v1.9.0)
 
-173 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 67 passing tests, GitHub Actions CI.
+181 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 71 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, and parallel `parallel_get` — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, and `$value` binary update — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M14 (v0.2.0–v1.8.0). **Next:** M15 — Reliability, Observability, and Production Parity (v1.9.0).
+**Completed milestones:** M1–M15 (v0.2.0–v1.9.0). **Next:** M16 — Reliability, Observability, and Production Parity (v2.0.0), followed by production hardening and targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
 
 ---
 
@@ -16,7 +16,7 @@ Set `SHAREPOINT_READ_ONLY=true` (or `=1`) to block all create, update, and delet
 
 To disable: unset `SHAREPOINT_READ_ONLY` or set it to `false`.
 
-Guarded operations (38 tools): web/list/field/item/attachment create-update-delete, file upload/move/copy/delete/checkout/checkin/version ops, folder create/delete, group/user write ops, all permission mutations, content-type create/delete, view create/update/delete, raw POST.
+Guarded operations (93 tools): create/update/delete/recycle/share/admin operations across webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, and raw POST.
 
 ---
 
@@ -55,7 +55,7 @@ Tools updated: `sp_search`, `sp_search_people`, `sp_get_folder_files`, `sp_get_f
 | Unit: client | `unwrap_d`, `unwrap_results`, digest caching/refresh | Pure Rust, no network |
 | Unit: error handling | All `SpError` variants, `try_sp!` macro | Pure Rust |
 | Unit: config | Env var parsing, missing/invalid configs | `std::env` |
-| Integration: tools | All 83 tools against a mock HTTP server | `wiremock` crate |
+| Integration: tools | All MCP tools against a mock HTTP server | `wiremock` crate |
 | Integration: transport | stdio and HTTP/SSE mode startup | Process-level |
 | Integration: AI guidance | Tool responses contain `## Next Steps` and `## Summary` sections | Assert on response text |
 
@@ -130,7 +130,7 @@ Applied to all collection-returning tools: searches, folder listings, item queri
 
 | Document | Status |
 |----------|--------|
-| `README.md` | ✅ Quickstart, auth, tool index (85 tools), library usage, troubleshooting |
+| `README.md` | ✅ Quickstart, auth, current tool surface summary, Python parity status, library usage, troubleshooting |
 | `CHANGELOG.md` | ✅ All releases from v0.1.0 forward |
 | `examples/` | ��� `list_items.rs`, `search_and_download.rs`, `upload_file.rs`, `manage_permissions.rs` |
 | Inline rustdoc | ✅ `Config`, `AuthMode`, `SharePointClient`, `SpError`, `SpResult`, key methods |
@@ -150,9 +150,13 @@ Applied to all collection-returning tools: searches, folder listings, item queri
 
 ---
 
-## SharePoint Python Client Parity Program (v1.1.0–v2.0.0)
+## SharePoint REST, Python Client, and Model-Assistive MCP Parity Program (v1.1.0–v3.0.0+)
 
 **Reference target:** `Office365-REST-Python-Client 2.6.2`, SharePoint functionality only. The Python library is a broad Microsoft 365 SDK with a very large SharePoint object model. This project should not attempt Graph/Outlook/Teams parity unless the product direction changes. The practical target is: make this crate comparable for SharePoint automation while preserving its MCP-first ergonomics, on-prem support, read-only safety mode, and raw REST escape hatches.
+
+**Microsoft REST target:** the SharePoint REST service documentation, including the core service overview, basic CRUD operations, lists/items, files/folders, OData query operations, batch requests, synchronization, and list permission examples. The practical target is not SharePoint Add-in packaging or browser cross-domain libraries; it is protocol-level correctness for clients that call `/_api` directly.
+
+**MCP interface target:** [Design Choice: Model-Assistive MCP Interface](MCP_MODEL_ASSISTIVE_DESIGN.md). The practical target is to help the model resolve ambiguous user requests, handle SharePoint data efficiently, preserve source evidence, and plan writes safely.
 
 **Reader:** a maintainer deciding what to build next.
 
@@ -167,34 +171,37 @@ Applied to all collection-returning tools: searches, folder listings, item queri
 - **Preserve raw access.** For long-tail endpoints, improve `sp_raw_get` and `sp_raw_post` rather than generating hundreds of thin wrappers too early.
 - **Favor typed request builders over unstructured JSON when the workflow is common.** Keep raw JSON for escape hatches and advanced payloads.
 - **Make unsafe actions explicit.** Destructive operations need read-only guards, clear tool descriptions, and tests proving no HTTP call is made in read-only mode.
+- **Follow Microsoft REST semantics where compatibility matters.** Prefer first-class support for documented OData, form digest, ETag, method override, ResourcePath, and batch behaviors instead of relying only on SharePoint Online accepting newer HTTP shortcuts.
+- **Shape tools for model utility.** Prefer resolver, card, chunking, schema-description, explanation, and plan/apply workflows when they reduce ambiguity or prevent unsafe model behavior.
 
 ### Current Coverage Baseline
 
 Already covered:
 
-- Webs and site metadata: get/update/create/delete web, sub-web listing, site properties, regional settings, navigation.
-- Lists and libraries: list CRUD, lookup by title/id, fields CRUD, content types basic CRUD, views CRUD.
-- Items: list item CRUD, OData filter/select/expand/order/top/skip, attachments add/list/delete.
-- Files and folders: metadata, list folder files/subfolders, upload/download, delete, move/copy, checkout/checkin/undo, file versions list/restore/delete.
-- Users and groups: current user, site users, ensure user, groups, group membership, group CRUD.
-- Permissions: role definitions, web/list role assignments, break/reset inheritance, add/remove role assignments.
-- Search: KQL content search, people search, suggestions, selected properties, sort/refiners/refinement filters.
-- Operational surface: form digest cache, raw GET/POST, read-only mode, stdio and HTTP/SSE MCP transports.
+- Webs and site metadata: get/update/create/delete web, sub-web listing, site properties, regional settings, navigation, themes, logo, features.
+- Lists and libraries: list CRUD, lookup by title/id, fields CRUD, field XML creation, content types, content type field links, views, webhooks/subscriptions.
+- Items: list item CRUD, OData filter/select/expand/order/top, auto-pagination, CAML, RenderListDataAsStream, item versions, recycle, attachments. Raw `$skip` is available today, but Microsoft documents `$skiptoken` as the reliable paging mechanism for list items.
+- Files and folders: metadata, list folder files/subfolders, recursive listing, upload/download, chunked upload, delete, recycle, move/copy, checkout/checkin/undo, publish/approve, WOPI URL, file versions. ResourcePath support for `%` and `#` filenames remains a Microsoft-doc gap.
+- Users, groups, and profiles: current user, site users, ensure user, groups, group membership, group CRUD, principal search, profile reads, document card helper.
+- Permissions and sharing: role definition CRUD, web/list/item role assignments, inheritance break/reset, effective permissions, sharing information, sharing links, direct share, unshare.
+- Search: KQL GET and POST search, people search, suggestions, query suggestions, selected properties, source IDs, sort/refiners/refinement filters, normalized result rows.
+- Automation and administration: change queries, alerts, event receivers, recycle bin restore/delete/empty, modern page list/create, page likes, hub sites, site designs/scripts.
+- Managed metadata: term group, term set, and term reads; create/delete term through v2.1 endpoints.
+- Operational surface: form digest cache, raw GET/POST, read-only mode, retry/backoff, request IDs, health endpoint, stdio and HTTP/SSE MCP transports.
+- Model assistance baseline: guided next-step text on major collection-returning tools, normalized search rows, document card helper, read-only safety guard, raw endpoint escape hatches.
 
 Major parity gaps:
 
-- Modern Microsoft auth flows and token refresh.
-- Chunked upload/download and large file sessions.
-- Sharing links, external sharing, and sharing reports.
-- Recycle bin and restore workflows.
-- CAML queries and render-list-data endpoints.
-- Taxonomy / managed metadata.
-- Change feeds, alerts, event receivers, and webhooks.
-- Publishing/site pages, modern pages, page comments/likes.
-- Tenant administration, site collection creation, hub sites, site designs/scripts.
-- Advanced permissions, effective permissions, role definition management.
-- Search POST query, autocomplete, query logs, result source/admin features.
-- Batch requests, retry/backoff, throttling handling, and resumable operations.
+- Microsoft REST protocol gaps: `/_api/$batch`, ETag-aware updates/deletes, `POST` + `X-HTTP-Method: MERGE/DELETE` compatibility helpers, first-class `$skiptoken`, ResourcePath APIs, explicit `$value` file/attachment update wrappers, and `GetListItemChangesSinceToken`.
+- Certificate, device-code, interactive, and full NTLM auth providers.
+- Deep taxonomy / managed metadata: term search, groups/sets CRUD, labels, relations, and taxonomy field helpers.
+- Full modern page and publishing model: canvas content, web parts, comments, promote/news operations, templates, and richer page lifecycle.
+- Tenant administration and SharePoint Online admin: site collection creation, deleted site restore, tenant settings, app catalog, admin reports, CDN/theme management.
+- Advanced file/session workflows: checksum upload, resumable persisted sessions, streaming download sessions, and folder zip download.
+- Batch requests and bulk operation orchestration.
+- Compatibility metadata and generated parity matrix by SharePoint version.
+- Model-assistive workflows: target resolution, canonical resource handles, content extraction/chunking, search cards, schema-aware list helpers, permission explanations, digest/report tools, and plan/apply workflows.
+- Niche Python domains: marketplace, secure store, workflows, custom actions, content center, migration, analytics, app principal management, and governance reports.
 
 ### Milestone 7 — Auth Parity ✅ (v1.1.0)
 
@@ -203,8 +210,8 @@ Major parity gaps:
 | Task | Notes | Status |
 |------|-------|--------|
 | Add Azure AD client-secret auth | Acquire bearer token from tenant/client ID/client secret; cache until expiry | ✅ |
-| Add Azure AD certificate auth | Support PEM private key + thumbprint for automation | deferred to M14 |
-| Add device-code auth helper | Useful for CLI bootstrap and local testing; avoid browser-only flows on servers | deferred to M14 |
+| Add Azure AD certificate auth | Support PEM private key + thumbprint for automation | deferred to M21 |
+| Add device-code auth helper | Useful for CLI bootstrap and local testing; avoid browser-only flows on servers | deferred to M21 |
 | Add access-token callback trait | Library users can plug in their own token provider | ✅ `TokenProvider` trait + `AuthMode::Custom` |
 | Add token refresh and expiry tests | Mock token endpoint; verify refresh before expiry | ✅ |
 | Add national cloud config | Global, GCC High, DoD, China endpoints | ✅ `SHAREPOINT_AUTHORITY` |
@@ -231,7 +238,7 @@ Acceptance criteria:
 | Add folder zip download helper | Mirror Python convenience workflow where feasible | deferred |
 | Add file publish/unpublish/approve/deny | Include comments and content approval scenarios | ✅ |
 | Add file recycle instead of permanent delete | Keep permanent delete explicit and scary | ✅ `recycle_file`, `recycle_folder`, `recycle_item` |
-| Add file/folder copy/move using path endpoints | Better support encoded paths and special characters | existing `move_file`/`copy_file` with `enc()` single-quote escaping |
+| Add file/folder copy/move using path endpoints | Better support encoded paths and special characters | baseline `move_file`/`copy_file` exists; ResourcePath support for `%` and `#` deferred to M15 |
 | Add WOPI/view/edit URL helpers | Useful for “open this document” agent flows | ✅ `wopi_frame_url` + `sp_get_wopi_frame_url` |
 | Add checksum upload research | Determine SharePoint version compatibility before implementation | deferred |
 
@@ -240,7 +247,7 @@ Acceptance criteria:
 - Files larger than the single-request upload limit can be uploaded reliably.
 - Folder traversal can handle nested libraries without the model orchestrating dozens of manual calls.
 - Agents can choose between recycle and permanent delete.
-- Path handling works for spaces, apostrophes, `#`, `%`, and non-ASCII filenames.
+- Path handling works for common server-relative URLs; `%` and `#` filenames are tracked in the Microsoft REST ResourcePath milestone.
 
 ### Milestone 9 — Lists, Items, Fields, and Views Parity ✅ (v1.3.0)
 
@@ -253,7 +260,7 @@ Acceptance criteria:
 | Add list item version history | Get versions, inspect field changes, restore where supported | ✅ `get_item_versions` + `restore_item_version` |
 | Add item recycle | Prefer recycle for list items; keep delete as permanent operation | ✅ `recycle_item` (added in M8) |
 | Add lookup helpers | Resolve lookup choices and validate target list/field | deferred — raw OData `$expand` on lookup fields covers most cases |
-| Add taxonomy field creation | Match Python's taxonomy field convenience path where possible | deferred to M12 (taxonomy milestone) |
+| Add taxonomy field creation | Match Python's taxonomy field convenience path where possible | deferred to M22 |
 | Add create field from XML | Useful for advanced field types not worth modeling yet | ✅ `create_field_from_xml` via `createFieldAsXml` |
 | Add content type field links | Add/remove/reorder field links on content types | ✅ `get/add/delete_list_content_type_field_link` + `get_list_content_types` |
 | Add default library helpers | Ensure Site Assets, Site Pages, Events list, Documents library where supported | deferred — callers use `get_list` by title |
@@ -281,7 +288,7 @@ Acceptance criteria:
 | Add item-level permission CRUD | Break/reset inheritance, add/remove role assignments on items | ✅ `get/break/reset_item_role_inheritance`, `add/remove_item_role_assignment` |
 | Add reset list inheritance | Restore list to inherit from parent web | ✅ `reset_list_role_inheritance` |
 | Add sharing report job | Site/folder sharing reports (deferred — SP Online only, no stable on-prem endpoint) | deferred |
-| Add permission diff helper | Compare inherited vs unique assignments (deferred to M14 SDK ergonomics) | deferred |
+| Add permission diff helper | Compare inherited vs unique assignments | deferred to M20 |
 
 Acceptance criteria:
 
@@ -364,36 +371,58 @@ Acceptance criteria:
 | Add fluent OData query builder | `ListQueryBuilder` in `src/builder.rs`; `.execute()` / `.execute_all()` (auto-paging); accessible via `client.list_query("Title")` | done |
 | Add auto-pagination | `get_all_items` follows `d.__next` links until all pages are fetched; `sp_get_all_items` MCP tool | done |
 | Add parallel request helper | `parallel_get(&[paths])` via `tokio::spawn`; individual failures do not cancel others | done |
-| Add `sp_get_all_items` MCP tool | Wraps `get_all_items` with OData params + `page_size`; tool #173 | done |
+| Add `sp_get_all_items` MCP tool | Wraps `get_all_items` with OData params + `page_size` | done |
 | Extend examples | `examples/permissions_audit.rs` — site-wide role assignment report | done |
-| Batch API | `/_api/$batch` support | deferred to M15+ |
-| Endpoint compatibility metadata | Online/on-prem/version tags per method | deferred to M15+ |
-| Domain feature flags | `auth-msal`, `tenant-admin`, `taxonomy`, `webhooks` | deferred to M15+ |
+| Batch API | `/_api/$batch` support | deferred to M25 |
+| Endpoint compatibility metadata | Online/on-prem/version tags per method | deferred to M15/M17 |
+| Domain feature flags | `auth-msal`, `tenant-admin`, `taxonomy`, `webhooks` | deferred to M21/M24 |
 
-### Milestone 15 — Reliability, Observability, and Production Parity (v1.9.0)
+### Milestone 15 — Microsoft REST Protocol Alignment ✅ (v1.9.0)
 
-**Goal:** Match or exceed the Python client's operational resilience.
+**Goal:** Close the gaps found by comparing the crate to Microsoft’s SharePoint REST documentation, especially the protocol details that affect on-prem compatibility, concurrency, paging, filenames, and synchronization.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add retry/backoff for 429/503/network errors | Honor `Retry-After`; jittered exponential fallback | planned |
+| MERGE helper | `merge` + `merge_if_match` in `mod.rs`; `update_item_merge` in `items.rs` | done |
+| DELETE override helper | `delete_override` in `mod.rs` | done |
+| ETag parameters | `patch_if_match`, `delete_if_match` in `mod.rs`; `update_item_etag`, `delete_item_etag` in `items.rs` | done |
+| Preserve overwrite convenience | Existing `patch`/`delete` keep `IF-MATCH: *` semantics; new ETag variants are additive | done |
+| `$skiptoken` paging | `skiptoken` field on `ItemQuery`; `skiptoken` param on `sp_get_items` | done |
+| ResourcePath file/folder APIs | `get_file_by_resource_path`, `get_folder_by_resource_path` in `files.rs` | done |
+| File `$value` update | `put_bytes` in `mod.rs`; `update_file_binary` in `files.rs`; `sp_update_file_content` tool | done |
+| Attachment content download | `get_item_attachment_content` in `items.rs`; `sp_get_item_attachment_content` tool | done |
+| `GetListItemChangesSinceToken` | `get_list_items_since_token` in `changes.rs`; `sp_get_list_items_since_token` tool | done |
+| Protocol alignment tests | 4 new tests: MERGE header, ETag DELETE, ResourcePath endpoint, sync token response | done |
+| Attachment `$value` update | Update attachment binary content | deferred to M16+ |
+| README compatibility matrix | Full matrix update | deferred to M17 |
+
+### Milestone 16 — Reliability, Observability, and Production Parity (v2.0.0)
+
+**Goal:** Finish the production hardening work that makes large SharePoint automation safe to run unattended.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add retry/backoff for 429/503/network errors | Honor `Retry-After`; jittered exponential fallback | ✅ implemented in core client |
 | Add idempotency guidance | Classify which write operations are safe to retry | planned |
-| Add request correlation IDs | Log SharePoint request IDs and MCP tool call IDs together | planned |
-| Add health endpoint | HTTP mode readiness/liveness; optional SharePoint connectivity probe | planned |
+| Add request correlation IDs | Log SharePoint request IDs and MCP tool call IDs together | ✅ request IDs logged at DEBUG |
+| Add health endpoint | HTTP mode readiness/liveness; optional SharePoint connectivity probe | ✅ basic health endpoint exists; connectivity probe planned |
 | Add structured error parser | Extract SharePoint OData error codes/messages consistently | planned |
 | Add rate limiter | Per-host concurrency and request-per-second controls | planned |
 | Add audit log mode | Record write operations and principals for compliance | planned |
 | Add real environment smoke tests | Config-gated tests against SharePoint Online and one on-prem version | planned |
+| Add OData query validator | Validate common `$filter`, `$select`, `$expand`, and `$orderby` mistakes before sending | planned |
+| Add endpoint compatibility metadata | Mark tools as SP2013/2016/2019/Subscription/Online compatible | planned |
 
 Acceptance criteria:
 
 - Throttling and transient server failures do not immediately break agent workflows.
 - Operators can diagnose failures from logs without reproducing locally.
 - Write operations have clear retry behavior and audit traces.
+- Tool descriptions and docs warn users before they call endpoints unavailable on their SharePoint version.
 
-### Milestone 16 — Parity Review and v2.0 Release (v2.0.0)
+### Milestone 17 — Parity Review and v2.1 Release (v2.1.0)
 
-**Goal:** Declare a stable SharePoint automation surface comparable to the Python client for high-value SharePoint workflows.
+**Goal:** Declare a stable SharePoint automation surface comparable to the Python client for high-value SharePoint workflows, while explicitly documenting lower-frequency gaps.
 
 | Task | Notes | Status |
 |------|-------|--------|
@@ -404,13 +433,199 @@ Acceptance criteria:
 | Add complete tool index | Include permissions required, read-only behavior, examples | planned |
 | Add security review | Auth, token storage, raw calls, sharing links, destructive tools | planned |
 | Add performance review | Large lists, large files, concurrent MCP sessions | planned |
-| Tag v2.0.0 | Only after docs, tests, compatibility matrix, and release notes pass | planned |
+| Tag v2.1.0 | Only after docs, tests, compatibility matrix, and release notes pass | planned |
 
 Acceptance criteria:
 
 - A maintainer can point to a concrete matrix explaining what is and is not at parity.
 - Users can choose this crate over the Python client for SharePoint-focused automation without discovering obvious missing basics mid-workflow.
 - The remaining gaps are intentionally deferred, documented, and low-frequency.
+
+### Milestone 18 — Model-Ready Resolution and Handles (v2.2.0)
+
+**Goal:** Help the model turn ambiguous user language into exact SharePoint targets and carry those targets between tools safely.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add canonical resource handles | Return stable handles for web, list, item, file, folder, user, and group resources | planned |
+| Add handle parser/resolver | Accept a handle and return the current resource metadata plus recommended follow-up tools | planned |
+| Add `sp_resolve_target` | Search across files, folders, lists, pages, users, and groups; return ranked candidates with confidence | planned |
+| Add type-specific resolvers | `sp_resolve_file`, `sp_resolve_list`, `sp_resolve_user_or_group` for constrained workflows | planned |
+| Add ambiguity responses | When multiple targets match, return a concise disambiguation set instead of guessing | planned |
+| Add resolver tests | Mock search/list/user responses; verify handles, confidence, and next-action hints | planned |
+
+Acceptance criteria:
+
+- A model can resolve "the Q4 planning doc" or "the Tasks list" into exact SharePoint handles.
+- Follow-up tools can accept handles without requiring the model to reconstruct IDs and URLs manually.
+- Ambiguous matches are surfaced to the user instead of silently selecting the wrong object.
+
+### Milestone 19 — Model-Ready Content and Search Cards (v2.3.0)
+
+**Goal:** Return SharePoint content in shapes that fit model context windows and preserve source evidence for user-facing answers.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add `sp_search_cards` | Return title, type, path, handle, modified date, author/editor, highlights, and next actions | planned |
+| Expand document cards | Include permissions summary, versions, checked-out state, approval state, and source handles | planned |
+| Add folder/library cards | Summarize folder or library contents with counts, stale files, checked-out files, and unusual sharing | planned |
+| Add text extraction | Extract text from supported file/page formats with clear unsupported-type errors | planned |
+| Add chunking API | Return bounded chunks with source handle, section/page labels, byte/character ranges where available | planned |
+| Add citation-ready response shape | Include enough metadata for the model to cite file/page/list sources in human answers | planned |
+| Add large-response controls | Support `max_items`, `max_chars`, `include_raw`, and continuation handles | planned |
+
+Acceptance criteria:
+
+- A model can search, inspect, and summarize SharePoint content without parsing verbose raw SharePoint JSON.
+- Long documents can be read incrementally without overflowing context.
+- User-facing summaries preserve source handles and metadata needed for follow-up inspection.
+
+### Milestone 20 — Safe Workflow Planning and Explanations (v2.4.0)
+
+**Goal:** Make write-heavy and permission-heavy SharePoint workflows reviewable, explainable, and safer for agent use.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add schema-aware list description | `sp_describe_list_for_model` with internal names, required fields, choices, lookup hints, taxonomy hints, content types, and read-only fields | planned |
+| Add item payload validation | `sp_validate_item_fields` checks creates/updates before sending writes | planned |
+| Add plan/preview/apply primitives | Create serializable plans for item updates, file operations, permission changes, and metadata cleanup | planned |
+| Block apply in read-only mode | Plan and preview remain available; apply tools must be guarded like other writes | planned |
+| Add permission explanation | `sp_explain_access`, `sp_explain_sharing`, and `sp_permission_summary` translate role assignments into user-facing explanations | planned |
+| Add change and content digests | `sp_changes_digest`, `sp_summarize_library`, `sp_summarize_folder`, and `sp_stale_content_report` | planned |
+| Add audit-friendly plan output | Include target handles, before/after summaries, risks, and confirmation text | planned |
+
+Acceptance criteria:
+
+- A model can explain why a user has access to a file, folder, list item, list, or web.
+- A model can validate list item payloads before attempting writes.
+- Broad write operations can be planned and previewed before being applied.
+- Read-only mode prevents all apply-style tools from making HTTP write calls.
+
+### Milestone 21 — Auth Completion (v2.5.0)
+
+**Goal:** Close the authentication gap with the Python client for enterprise and desktop scenarios.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add certificate auth provider | PEM private key + thumbprint for Azure AD app-only auth | planned |
+| Add device-code auth helper | Useful for local CLI/bootstrap workflows without browser automation | planned |
+| Add interactive auth helper | Optional library-only helper for desktop apps; MCP server should remain non-interactive by default | planned |
+| Add optional NTLM provider research spike | Determine whether native SSPI/GSSAPI or a crate-backed provider is viable with current TLS stack | research |
+| Add token cache interface | Let callers persist tokens outside process memory without this crate storing secrets by default | planned |
+| Add auth diagnostics | Clear messages for bad tenant, missing admin consent, wrong cloud, expired secret, and blocked conditional access | planned |
+| Add examples | Client credentials, certificate auth, custom provider, device-code bootstrap | planned |
+
+Acceptance criteria:
+
+- SharePoint Online app-only auth can be done with either secret or certificate.
+- Local users can bootstrap a token without manually pasting bearer tokens.
+- On-prem users have a documented answer for Basic, cookie, bearer, and NTLM constraints.
+
+### Milestone 22 — Deep Taxonomy and Managed Metadata (v2.6.0)
+
+**Goal:** Move from basic term reads/writes to a taxonomy workflow surface comparable to the Python package's managed metadata support.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add term search | Search terms by label, optional set/group/language filters | planned |
+| Add term group CRUD | Create, update, delete groups where API/version allows | planned |
+| Add term set CRUD | Create, update, delete sets; support owner/contact/custom properties where available | planned |
+| Add term update | Rename terms, set descriptions, update custom properties, deprecate/reuse where supported | planned |
+| Add label management | Add/remove labels, set default label, language tag handling | planned |
+| Add hierarchy helpers | Children, parent, path, ancestors, merge/move/copy where available | planned |
+| Add taxonomy field helpers | Create managed metadata fields and wire hidden note fields when REST supports it; document raw XML fallback | planned |
+| Add compatibility tests | Separate SP2019+/Online v2.1 tests from legacy CSOM/SOAP fallback docs | planned |
+
+Acceptance criteria:
+
+- A caller can create a managed metadata field and populate it without raw endpoint spelunking.
+- Term store operations clearly state SharePoint version support.
+- Existing basic taxonomy tools remain backward compatible.
+
+### Milestone 23 — Advanced Content, Pages, and Publishing (v2.7.0)
+
+**Goal:** Close the gap with Python's page, publishing, comments, likes, web part, and document set workflows.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add modern page read/update | Canvas content, title area, layout, promotion state, publishing state | planned |
+| Add web part operations | List/add/update/remove client-side web parts on modern pages | planned |
+| Add page comments | Read/add/delete/like comments where supported | planned |
+| Add page lifecycle helpers | Publish, unpublish, promote as news, copy page with assets, schedule where available | planned |
+| Add page templates | Create from template and list templates | planned |
+| Add classic/wiki page helpers | Create/update wiki and classic web part pages for older on-prem deployments | planned |
+| Add document set helpers | Create document sets and manage document set metadata | planned |
+| Add content approval reports | Summarize pending/approved/rejected content in libraries | planned |
+
+Acceptance criteria:
+
+- Agents can create and update useful modern pages, not only empty page items.
+- On-prem classic page workflows are not blocked by SharePoint Online-only assumptions.
+- Page operations have read-only guards and clear compatibility notes.
+
+### Milestone 24 — Tenant Admin and SharePoint Online Services (v2.8.0)
+
+**Goal:** Add an optional admin surface for SharePoint Online and tenant-level workflows without bloating the on-prem default path.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add tenant admin client | Separate admin URL, auth scope, and feature flag | planned |
+| Add site collection creation | Team site, communication site, and classic site creation where supported | planned |
+| Add deleted site restore | Restore deleted site by URL or ID | planned |
+| Add tenant settings | Read/update selected safe tenant settings | planned |
+| Add app catalog operations | List/upload/deploy/remove app packages where supported | planned |
+| Add tenant theme/CDN operations | Theme management and CDN origins where supported | planned |
+| Add external user management | List/remove external users and invitations where supported | planned |
+| Add admin reports | Sharing/governance/storage reports where API is stable | planned |
+| Add admin-mode docs | Permissions, consent, safety boundaries, and Online-only warnings | planned |
+
+Acceptance criteria:
+
+- Admin APIs are isolated behind explicit config and feature flags.
+- Normal site-level MCP usage does not accidentally expose tenant-wide destructive operations.
+- SharePoint Online-only status is visible in tool descriptions and docs.
+
+### Milestone 25 — Advanced File, Batch, and Bulk Operations (v2.9.0)
+
+**Goal:** Match the Python client's high-volume and advanced binary workflows.
+
+| Task | Notes | Status |
+|------|-------|--------|
+| Add `/_api/$batch` support | Atomic and best-effort modes where SharePoint supports them | planned |
+| Add batch builder | Typed builder for GET/POST/MERGE/DELETE operations, plus native PATCH where supported | planned |
+| Add persisted resumable upload sessions | Store upload ID, target, offset, and checksum state outside a single MCP call | planned |
+| Add checksum upload | Implement or document version limitations for checksum-backed uploads | planned |
+| Add streaming downloads | Library stream API and MCP-safe download strategy for large files | planned |
+| Add folder zip download | Recursive folder export as a zip stream/file where feasible | planned |
+| Add file version bulk operations | Delete/recycle/restore versions by ID or label with safety guards | planned |
+| Add concurrency controls | Per-host and per-tool bulk operation limits | planned |
+
+Acceptance criteria:
+
+- Bulk operations can be faster without becoming harder to audit.
+- Large uploads and downloads can survive long-running workflows.
+- Batch failures are reported per subrequest with enough detail to retry safely.
+
+### Milestone 26 — Long-Tail SharePoint Domain Coverage (v3.0.0+)
+
+**Goal:** Deliberately choose which lower-frequency Python domains deserve wrappers and which should remain raw calls.
+
+| Domain | Candidate scope | Status |
+|--------|-----------------|--------|
+| Custom actions | User custom actions CRUD for scripts/links/ribbon integrations | evaluate |
+| Secure Store | Read/manage target applications where permissions allow | evaluate |
+| Workflows / workflow services | Classic workflow services for on-prem deployments | evaluate |
+| Marketplace and app principal management | App metadata, permissions, and app principal lifecycle | evaluate |
+| Content Center / Syntex | Model listing/publication and content center integration | evaluate |
+| Migration / mount / large operation APIs | Only wrap if a real automation use case appears | evaluate |
+| Analytics and audit | Site/page analytics, audit exports, activity signals | evaluate |
+| Compliance and governance | Labels, policies, governance reports where stable | evaluate |
+
+Acceptance criteria:
+
+- Each long-tail domain has a decision: wrapper now, raw endpoint guidance, or explicitly out of scope.
+- Wrappers are added only when they serve repeated real workflows.
+- The parity matrix remains honest about domains intentionally left uncovered.
 
 ### Deferred or Explicitly Out of Scope
 
@@ -422,12 +637,10 @@ Acceptance criteria:
 
 ---
 
-## Post-v1.0 Backlog
+## Parking Lot
 
-These are genuine improvements but should not block v1.0:
+These are genuine improvements, but they should not displace the parity milestones above:
 
-- **OData query validator** — Validate `$filter`/`$select` before sending
-- **Feature activation** — Activate/deactivate SharePoint Features
 - **Connection pool tuning** — Expose `max_connections`, `keep_alive` config
 - **Power Automate integration** — Trigger flows from MCP tools
 - **Graph convenience bridge** — Optional SharePoint-adjacent Graph calls, such as DriveItem lookup, only after SharePoint REST parity is healthy
@@ -452,9 +665,20 @@ These are genuine improvements but should not block v1.0:
 | 12 — Search, Metadata, and Knowledge Features | v1.6.0 | ✅ |
 | 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | ✅ |
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | ✅ done |
-| 15 — Reliability, Observability, and Production Parity | v1.9.0 | planned |
-| 16 — Parity Review and v2.0 Release | v2.0.0 | planned |
+| 15 — Microsoft REST Protocol Alignment | v1.9.0 | ✅ done |
+| 15 — Microsoft REST Protocol Alignment | v1.9.0 | planned |
+| 16 — Reliability, Observability, and Production Parity | v2.0.0 | planned |
+| 17 — Parity Review and v2.1 Release | v2.1.0 | planned |
+| 18 — Model-Ready Resolution and Handles | v2.2.0 | planned |
+| 19 — Model-Ready Content and Search Cards | v2.3.0 | planned |
+| 20 — Safe Workflow Planning and Explanations | v2.4.0 | planned |
+| 21 — Auth Completion | v2.5.0 | planned |
+| 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | planned |
+| 23 — Advanced Content, Pages, and Publishing | v2.7.0 | planned |
+| 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | planned |
+| 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | planned |
+| 26 — Long-Tail SharePoint Domain Coverage | v3.0.0+ | evaluate |
 
-**Estimated total: ~4–5 weeks of focused work.**
+**Historical estimate through v1.0:** ~4–5 weeks of focused work.
 
-**Estimated parity program after v1.0: ~4–7 months of focused work, depending on SharePoint Online/on-prem test access and how much generated coverage is deferred.**
+**Estimated parity program after v1.8: ~6–12 months of focused work, depending on SharePoint Online/on-prem test access, tenant-admin permissions, Microsoft REST compatibility testing, model-assistive workflow depth, extraction dependencies, and how much long-tail coverage is intentionally deferred.**

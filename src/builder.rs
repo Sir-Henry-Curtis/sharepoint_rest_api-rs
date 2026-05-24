@@ -107,6 +107,7 @@ impl<'a> ListQueryBuilder<'a> {
                     orderby: orderby.as_deref(),
                     top,
                     skip,
+                    skiptoken: None,
                 },
             )
             .await
@@ -128,6 +129,7 @@ impl<'a> ListQueryBuilder<'a> {
                     orderby: orderby.as_deref(),
                     top: top.or(Some(5000)),
                     skip: None,
+                    skiptoken: None,
                 },
             )
             .await

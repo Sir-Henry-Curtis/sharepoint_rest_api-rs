@@ -166,6 +166,8 @@ pub struct GetItemsParams {
     pub top: Option<u32>,
     #[schemars(description = "Number of items to skip for pagination")]
     pub skip: Option<u32>,
+    #[schemars(description = "Opaque $skiptoken from a prior response d.__next URL for server-side continuation paging")]
+    pub skiptoken: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -182,6 +184,72 @@ pub struct GetAllItemsParams {
     pub orderby: Option<String>,
     #[schemars(description = "Page size per HTTP request (default 5000, SharePoint maximum ~5000)")]
     pub page_size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateItemMergeParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+    #[schemars(description = "JSON object of field values to update")]
+    pub fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateItemEtagParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+    #[schemars(description = "ETag value from __metadata.etag of a prior get_item response, e.g. \"\\\"1\\\"\"")]
+    pub etag: String,
+    #[schemars(description = "JSON object of field values to update")]
+    pub fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteItemEtagParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+    #[schemars(description = "ETag value from __metadata.etag of a prior get_item response, e.g. \"\\\"1\\\"\"")]
+    pub etag: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetItemAttachmentContentParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Exact attachment file name, e.g. \"report.pdf\"")]
+    pub file_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ResourcePathParam {
+    #[schemars(description = "Server-relative path with unencoded characters, e.g. \"/sites/test/docs/Q4 #report.docx\"")]
+    pub decoded_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateFileContentParams {
+    #[schemars(description = "Server-relative URL of the file to update")]
+    pub url: String,
+    #[schemars(description = "New file content as a base64-encoded string")]
+    pub content_base64: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListItemsSinceTokenParams {
+    #[schemars(description = "Title of the list to sync")]
+    pub list_title: String,
+    #[schemars(description = "Sync token from the NewChangeToken of a prior response. Omit for an initial full sync.")]
+    pub sync_token: Option<String>,
+    #[schemars(description = "Maximum number of items to return per call (default 1000)")]
+    pub row_limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1105,6 +1173,7 @@ impl SharePointServer {
             orderby: p.orderby.as_deref(),
             top: p.top.or(Some(100)),
             skip: p.skip,
+            skiptoken: p.skiptoken.as_deref(),
         };
         let v = try_sp!(self.client.get_items(&p.list_title, q).await);
         ok_vec_guided(v,
@@ -2501,6 +2570,87 @@ impl SharePointServer {
         ok(v)
     }
 
+    // ── ETag-safe writes and MERGE override ──────────────────────────────────
+
+    #[tool(description = "Update a list item using POST + X-HTTP-Method: MERGE instead of PATCH. Use this on SharePoint 2010/2013 farms or behind HTTP proxies that reject native PATCH requests. Functionally equivalent to sp_update_item but uses the HTTP method override pattern for maximum on-premises compatibility.")]
+    async fn sp_update_item_merge(&self, Parameters(p): Parameters<UpdateItemMergeParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_item_merge(&p.list_title, p.id, &p.fields).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Read the current ETag from __metadata.etag in a sp_get_item response. Use this instead of sp_update_item when concurrent modifications must be detected.")]
+    async fn sp_update_item_safe(&self, Parameters(p): Parameters<UpdateItemEtagParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_item_etag(&p.list_title, p.id, &p.etag, &p.fields).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Use this instead of sp_delete_item when you must not delete a modified item.")]
+    async fn sp_delete_item_safe(&self, Parameters(p): Parameters<DeleteItemEtagParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_item_etag(&p.list_title, p.id, &p.etag).await);
+        ok(v)
+    }
+
+    // ── Attachment content ────────────────────────────────────────────────────
+
+    #[tool(description = "Download the binary content of a list item attachment and return it as a base64-encoded string. Use sp_get_item_attachments to list available attachment file names first.")]
+    async fn sp_get_item_attachment_content(&self, Parameters(p): Parameters<GetItemAttachmentContentParams>) -> CallToolResult {
+        let data = try_sp!(self.client.get_item_attachment_content(&p.list_title, p.item_id, &p.file_name).await);
+        let b64 = general_purpose::STANDARD.encode(&data);
+        ok(json!({
+            "list_title": p.list_title,
+            "item_id": p.item_id,
+            "file_name": p.file_name,
+            "content_base64": b64,
+            "size_bytes": data.len()
+        }))
+    }
+
+    // ── ResourcePath APIs (filenames with % and #) ────────────────────────────
+
+    #[tool(description = "Get file metadata using the GetByServerRelativePath endpoint. Use this instead of sp_get_file when the file name contains % or # characters that cause 404 errors with the standard URL-encoded endpoint. Provide the unencoded server-relative path.")]
+    async fn sp_get_file_by_resource_path(&self, Parameters(p): Parameters<ResourcePathParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_file_by_resource_path(&p.decoded_url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get folder metadata using the GetByServerRelativePath endpoint. Use this instead of sp_get_folder when the folder name contains % or # characters. Provide the unencoded server-relative path.")]
+    async fn sp_get_folder_by_resource_path(&self, Parameters(p): Parameters<ResourcePathParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_folder_by_resource_path(&p.decoded_url).await);
+        ok(v)
+    }
+
+    // ── File binary content update ($value) ───────────────────────────────────
+
+    #[tool(description = "Replace a file's binary content via the REST $value PUT endpoint. Updates only the file bytes — metadata (author, title) and versioning are unaffected. Provide the server-relative URL and the new content as a base64-encoded string. Use sp_upload_file to create or fully overwrite a file entry.")]
+    async fn sp_update_file_content(&self, Parameters(p): Parameters<UpdateFileContentParams>) -> CallToolResult {
+        guard_write!(self);
+        let data = match general_purpose::STANDARD.decode(&p.content_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 content: {}", e)),
+        };
+        let v = try_sp!(self.client.update_file_binary(&p.url, data).await);
+        ok(v)
+    }
+
+    // ── GetListItemChangesSinceToken ──────────────────────────────────────────
+
+    #[tool(description = "Synchronise list items using Microsoft's GetListItemChangesSinceToken endpoint. Returns full item field data alongside change metadata. Omit sync_token for an initial full sync; pass the NewChangeToken from the previous response for incremental updates. The response d.GetListItemChangesSinceToken field contains an XML string — extract NewChangeToken from <rs:data> for the next call and read <z:row> elements for changed items.")]
+    async fn sp_get_list_items_since_token(&self, Parameters(p): Parameters<ListItemsSinceTokenParams>) -> CallToolResult {
+        let v = try_sp!(
+            self.client
+                .get_list_items_since_token(&p.list_title, p.sync_token.as_deref(), p.row_limit.unwrap_or(1000))
+                .await
+        );
+        ok_guided(
+            v,
+            "Extract `d.GetListItemChangesSinceToken` — it is an XML string. Parse `NewChangeToken` from `<rs:data>` and store it for the next call. Read `<z:row>` elements for changed item field values.",
+            "Report: how many items were returned (ItemCount), whether a NewChangeToken was present, and a brief summary of what fields were included.",
+        )
+    }
+
     // ── Auto-pagination ───────────────────────────────────────────────────────
 
     #[tool(description = "Retrieve ALL items from a SharePoint list, automatically following __next pagination links until every page has been fetched. Use this instead of sp_get_items when a list may have more than 5 000 items. Supports the same OData filter, select, expand, and orderby parameters as sp_get_items. page_size controls how many items are fetched per HTTP request (default 5000).")]
@@ -2512,6 +2662,7 @@ impl SharePointServer {
             orderby: p.orderby.as_deref(),
             top: p.page_size.or(Some(5000)),
             skip: None,
+            skiptoken: None,
         };
         let v = try_sp!(self.client.get_all_items(&p.list_title, q).await);
         ok_vec_guided(

@@ -10,6 +10,13 @@ pub struct ItemQuery<'a> {
     pub orderby: Option<&'a str>,
     pub top: Option<u32>,
     pub skip: Option<u32>,
+    /// OData `$skiptoken` for server-side continuation paging.
+    ///
+    /// SharePoint returns an opaque skip token in `d.__next` URLs when a result
+    /// set spans multiple pages.  Pass the token extracted from that URL here
+    /// to resume from the same position.  Use [`SharePointClient::get_all_items`]
+    /// for automatic multi-page retrieval instead of managing tokens manually.
+    pub skiptoken: Option<&'a str>,
 }
 
 /// Parameters for a CAML-based list item query.
@@ -28,12 +35,13 @@ impl SharePointClient {
         let path = format!("/web/lists/getbytitle('{}')/items", enc(list_title));
         let mut params: Vec<(&str, String)> = vec![];
 
-        if let Some(f) = q.filter  { params.push(("$filter",  f.to_string())); }
-        if let Some(s) = q.select  { params.push(("$select",  s.to_string())); }
-        if let Some(e) = q.expand  { params.push(("$expand",  e.to_string())); }
-        if let Some(o) = q.orderby { params.push(("$orderby", o.to_string())); }
-        if let Some(t) = q.top    { params.push(("$top",     t.to_string())); }
-        if let Some(s) = q.skip   { params.push(("$skip",    s.to_string())); }
+        if let Some(f) = q.filter    { params.push(("$filter",     f.to_string())); }
+        if let Some(s) = q.select    { params.push(("$select",     s.to_string())); }
+        if let Some(e) = q.expand    { params.push(("$expand",     e.to_string())); }
+        if let Some(o) = q.orderby   { params.push(("$orderby",    o.to_string())); }
+        if let Some(t) = q.top       { params.push(("$top",        t.to_string())); }
+        if let Some(s) = q.skip      { params.push(("$skip",       s.to_string())); }
+        if let Some(st) = q.skiptoken { params.push(("$skiptoken", st.to_string())); }
 
         let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let v = self.get_with_query(&path, &pairs).await?;
@@ -199,6 +207,70 @@ impl SharePointClient {
         );
         self.delete(&path).await
     }
+
+    /// Download the raw bytes of an item attachment.
+    pub async fn get_item_attachment_content(
+        &self,
+        list_title: &str,
+        id: u64,
+        file_name: &str,
+    ) -> SpResult<bytes::Bytes> {
+        let path = format!(
+            "/web/lists/getbytitle('{}')/items({})/AttachmentFiles/getByFileName('{}')/{}",
+            enc(list_title), id, enc(file_name), "$value"
+        );
+        self.get_raw(&path).await
+    }
+
+    // ── ETag-safe and MERGE-override writes ───────────────────────────────────
+
+    /// Update a list item using `POST` + `X-HTTP-Method: MERGE`.
+    ///
+    /// Use this on SharePoint 2010/2013 farms or behind proxies that reject native
+    /// PATCH requests.  Semantics are identical to `update_item` (unconditional overwrite).
+    pub async fn update_item_merge(&self, list_title: &str, id: u64, fields: &Value) -> SpResult<Value> {
+        let path = format!("/web/lists/getbytitle('{}')/items({})", enc(list_title), id);
+        let mut body = fields.clone();
+        if body.get("__metadata").is_none() {
+            let list = self.get_list(list_title).await?;
+            let type_name = list
+                .pointer("/d/ListItemEntityTypeFullName")
+                .or_else(|| list.get("ListItemEntityTypeFullName"))
+                .and_then(Value::as_str)
+                .unwrap_or("SP.Data.ListItem")
+                .to_string();
+            body["__metadata"] = json!({ "type": type_name });
+        }
+        self.merge(&path, &body).await
+    }
+
+    /// Update a list item only if its ETag matches (optimistic concurrency).
+    ///
+    /// Fails with HTTP 412 if the item was modified since the ETag was obtained.
+    /// Read the current ETag from `__metadata.etag` in a prior `get_item` response.
+    pub async fn update_item_etag(&self, list_title: &str, id: u64, etag: &str, fields: &Value) -> SpResult<Value> {
+        let path = format!("/web/lists/getbytitle('{}')/items({})", enc(list_title), id);
+        let mut body = fields.clone();
+        if body.get("__metadata").is_none() {
+            let list = self.get_list(list_title).await?;
+            let type_name = list
+                .pointer("/d/ListItemEntityTypeFullName")
+                .or_else(|| list.get("ListItemEntityTypeFullName"))
+                .and_then(Value::as_str)
+                .unwrap_or("SP.Data.ListItem")
+                .to_string();
+            body["__metadata"] = json!({ "type": type_name });
+        }
+        self.patch_if_match(&path, etag, &body).await
+    }
+
+    /// Delete a list item only if its ETag matches (optimistic concurrency).
+    ///
+    /// Fails with HTTP 412 if the item was modified since the ETag was obtained.
+    pub async fn delete_item_etag(&self, list_title: &str, id: u64, etag: &str) -> SpResult<Value> {
+        let path = format!("/web/lists/getbytitle('{}')/items({})", enc(list_title), id);
+        self.delete_if_match(&path, etag).await
+    }
 }
 
 fn enc(s: &str) -> String {
@@ -286,7 +358,7 @@ mod tests {
         let client = SharePointClient::new(cfg(&server.uri())).unwrap();
         let items = client.get_items("Tasks", ItemQuery {
             filter: None, select: None, expand: None,
-            orderby: None, top: Some(10), skip: None,
+            orderby: None, top: Some(10), skip: None, skiptoken: None,
         }).await.unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["Title"], "Do laundry");
@@ -352,5 +424,47 @@ mod tests {
         let fields = serde_json::json!({"Title": "New Task"});
         let result = client.create_item("Tasks", &fields).await.unwrap();
         assert_eq!(result["ID"], 99);
+    }
+
+    #[tokio::test]
+    async fn update_item_merge_sends_x_http_method_merge() {
+        use wiremock::matchers::header;
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/_api/contextinfo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(digest_resp()))
+            .mount(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/_api/web/lists/getbytitle('Tasks')"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "d": {"ListItemEntityTypeFullName": "SP.Data.TasksListItem"}
+            })))
+            .mount(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/_api/web/lists/getbytitle('Tasks')/items(3)"))
+            .and(header("X-HTTP-Method", "MERGE"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server).await;
+
+        let client = SharePointClient::new(cfg(&server.uri())).unwrap();
+        let result = client.update_item_merge("Tasks", 3, &serde_json::json!({"Title": "Updated"})).await.unwrap();
+        assert_eq!(result, serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn delete_item_etag_sends_specific_etag() {
+        use wiremock::matchers::header;
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/_api/contextinfo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(digest_resp()))
+            .mount(&server).await;
+        Mock::given(method("DELETE"))
+            .and(path("/_api/web/lists/getbytitle('Tasks')/items(7)"))
+            .and(header("IF-MATCH", "\"1\""))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server).await;
+
+        let client = SharePointClient::new(cfg(&server.uri())).unwrap();
+        let result = client.delete_item_etag("Tasks", 7, "\"1\"").await.unwrap();
+        assert_eq!(result, serde_json::Value::Null);
     }
 }

@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.9.0] — Microsoft REST Protocol Alignment
+
+### Added
+
+- **HTTP method overrides** (`merge`, `merge_if_match`, `delete_override`): `POST + X-HTTP-Method: MERGE/DELETE` helpers for SharePoint 2010/2013 farms and HTTP proxies that reject native PATCH/DELETE requests.
+- **ETag-safe writes** (`patch_if_match`, `delete_if_match`, `update_item_etag`, `delete_item_etag`): optimistic-concurrency variants of update/delete that fail with HTTP 412 when a concurrent modification is detected. Read the current ETag from `__metadata.etag` in any prior `get_item` response.
+- **`update_item_merge`** (`src/client/items.rs`): alias for update via the MERGE override, for on-prem compatibility.
+- **`$skiptoken` paging** (`ItemQuery.skiptoken`): `ItemQuery` and `GetItemsParams` now accept an optional `$skiptoken` for opaque server-side continuation paging. `sp_get_items` exposes this as the new `skiptoken` parameter.
+- **`put_bytes`** (`src/client/mod.rs`): PUT binary data to any REST endpoint (used for `$value` updates).
+- **ResourcePath file/folder APIs** (`get_file_by_resource_path`, `get_folder_by_resource_path`): retrieve file and folder metadata via `GetByServerRelativePath(decodedUrl='...')`, which correctly handles file names that contain `%`, `#`, and other characters that break the standard URL-encoded endpoint.
+- **File binary content update** (`update_file_binary`): replace a file's bytes in-place via the `$value` PUT endpoint, incrementing the version counter without touching metadata.
+- **Attachment content download** (`get_item_attachment_content`): retrieve an item attachment's raw bytes.
+- **`GetListItemChangesSinceToken`** (`get_list_items_since_token`): Microsoft's documented list incremental-sync endpoint — returns full item field data embedded in an XML string alongside the next `NewChangeToken`.
+- **8 new MCP tools** (173 → 181): `sp_update_item_merge`, `sp_update_item_safe`, `sp_delete_item_safe`, `sp_get_item_attachment_content`, `sp_get_file_by_resource_path`, `sp_get_folder_by_resource_path`, `sp_update_file_content`, `sp_get_list_items_since_token`.
+- 4 new integration tests: `update_item_merge_sends_x_http_method_merge`, `delete_item_etag_sends_specific_etag`, `get_file_by_resource_path_uses_decoded_url_endpoint`, `get_list_items_since_token_returns_xml_string`.
+
+### Changed
+
+- Total MCP tool count: 173 → 181.
+- Total test count: 67 → 71.
+- Version bumped to 1.9.0.
+
+---
+
 ## [1.8.0] — SDK Ergonomics and Generated Coverage
 
 ### Added

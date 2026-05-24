@@ -37,6 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         orderby: Some("Modified desc"),
         top: Some(20),
         skip: None,
+        skiptoken: None,
     }).await?;
 
     if items.is_empty() {

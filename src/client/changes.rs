@@ -67,6 +67,41 @@ impl SharePointClient {
         let v = self.post(&path, &body).await?;
         Ok(unwrap_results(v))
     }
+
+    // ── GetListItemChangesSinceToken ──────────────────────────────────────────
+
+    /// Synchronise list items using Microsoft's `GetListItemChangesSinceToken` endpoint.
+    ///
+    /// This is the documented incremental-sync API for SharePoint lists, complementing
+    /// `SP.ChangeQuery`.  Unlike `get_list_changes`, the response includes full item
+    /// field values alongside the change metadata.
+    ///
+    /// Pass `sync_token = None` on the first call to retrieve all items; subsequent calls
+    /// pass the token from the previous response to receive only items changed since then.
+    ///
+    /// The response body is a JSON object whose `d.GetListItemChangesSinceToken` field
+    /// contains an XML string.  Parse `<z:row>` elements for item data and extract the
+    /// `NewChangeToken` attribute from `<rs:data>` for use in the next incremental call.
+    pub async fn get_list_items_since_token(
+        &self,
+        list_title: &str,
+        sync_token: Option<&str>,
+        row_limit: u32,
+    ) -> SpResult<Value> {
+        let path = format!(
+            "/web/lists/getbytitle('{}')/GetListItemChangesSinceToken",
+            enc(list_title)
+        );
+        let mut query = json!({
+            "__metadata": { "type": "SP.ChangeLogItemQuery" },
+            "RowLimit": row_limit.to_string()
+        });
+        if let Some(token) = sync_token {
+            query["ChangeToken"] = json!(token);
+        }
+        let body = json!({ "query": query });
+        self.post(&path, &body).await
+    }
 }
 
 fn build_query_body(q: &ChangeQuery<'_>) -> Value {
@@ -143,5 +178,26 @@ mod tests {
         let changes = client.get_list_changes("Documents", &ChangeQuery::default()).await.unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0]["ChangeType"], 1);
+    }
+
+    #[tokio::test]
+    async fn get_list_items_since_token_returns_xml_string() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/_api/contextinfo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "d": { "GetContextWebInformation": { "FormDigestValue": "d" } }
+            })))
+            .mount(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/_api/web/lists/getbytitle('Tasks')/GetListItemChangesSinceToken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "d": { "GetListItemChangesSinceToken": "<listitems NewChangeToken=\"1234\"/>" }
+            })))
+            .mount(&server).await;
+
+        let client = crate::client::SharePointClient::new(test_config(&server.uri())).unwrap();
+        let v = client.get_list_items_since_token("Tasks", None, 100).await.unwrap();
+        assert!(v.pointer("/d/GetListItemChangesSinceToken").is_some());
     }
 }
