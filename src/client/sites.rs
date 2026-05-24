@@ -65,6 +65,27 @@ impl SharePointClient {
         let v = self.get("/web/navigation").await?;
         Ok(unwrap_d(v))
     }
+
+    // ── Theme / branding ──────────────────────────────────────────────────────
+
+    /// Apply a named theme to the current web.
+    ///
+    /// `theme_name` is the internal theme identifier, e.g. `"Office"`, `"Teal"`.
+    pub async fn apply_web_theme(&self, theme_name: &str) -> SpResult<Value> {
+        let body = json!({ "name": theme_name });
+        self.post("/web/applyWebTheme", &body).await
+    }
+
+    /// Set the site logo URL.
+    ///
+    /// `logo_url` should be a server-relative URL to the image file.
+    pub async fn set_site_logo(&self, logo_url: &str) -> SpResult<Value> {
+        let body = json!({
+            "__metadata": { "type": "SP.Web" },
+            "SiteLogoUrl": logo_url
+        });
+        self.patch("/web", &body).await
+    }
 }
 
 fn encode(s: &str) -> String {

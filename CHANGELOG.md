@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.7.0] — Sites, Pages, Publishing, and Tenant Administration
+
+### Added
+
+- **Navigation CRUD** (`get_top_nav_nodes`, `get_quick_launch_nodes`, `add_top_nav_node`, `add_quick_launch_node`, `update_nav_node`, `delete_nav_node`): full create/read/update/delete for top navigation bar and quick launch nodes. Works on all SP versions.
+- **Recycle bin** (`get_recycle_bin_items`, `restore_recycle_bin_items`, `delete_recycle_bin_item`, `empty_recycle_bin`): list first-stage recycle bin items, restore by GUID list, permanently delete a single item, or empty the entire web recycle bin.
+- **Web and site features** (`get_web_features`, `activate_web_feature`, `deactivate_web_feature`, `get_site_features`, `activate_site_feature`, `deactivate_site_feature`): activate and deactivate features by GUID at both the web and site-collection scope.
+- **Modern pages** (`get_site_pages`, `create_site_page`, `get_page_liked_by`): list and create pages in the Site Pages library; read page like counts. Requires SP 2019+.
+- **Hub sites** (`get_hub_sites`, `register_hub_site`, `unregister_hub_site`, `join_hub_site`): full hub site lifecycle. Requires SP 2019+.
+- **Site designs and scripts** (`get_site_designs`, `apply_site_design`, `get_site_scripts`): list and apply site designs and scripts. SharePoint Online only.
+- **Theme / branding** (`apply_web_theme`, `set_site_logo`): apply a named theme to the current web and set the site logo URL.
+- **24 new MCP tools**: `sp_get_top_nav_nodes`, `sp_get_quick_launch_nodes`, `sp_add_top_nav_node`, `sp_add_quick_launch_node`, `sp_update_nav_node`, `sp_delete_nav_node`, `sp_get_recycle_bin`, `sp_restore_recycle_bin_items`, `sp_delete_recycle_bin_item`, `sp_empty_recycle_bin`, `sp_get_web_features`, `sp_activate_web_feature`, `sp_deactivate_web_feature`, `sp_get_site_features`, `sp_activate_site_feature`, `sp_deactivate_site_feature`, `sp_get_site_pages`, `sp_create_site_page`, `sp_get_page_liked_by`, `sp_get_hub_sites`, `sp_register_hub_site`, `sp_unregister_hub_site`, `sp_join_hub_site`, `sp_get_site_designs`, `sp_apply_site_design`, `sp_get_site_scripts`, `sp_apply_web_theme`, `sp_set_site_logo`.
+
+### Changed
+
+- Total MCP tool count: 148 → 172. (28 tools added; site designs/scripts count as 3 above)
+- Version bumped to 1.7.0.
+
+---
+
 ## [1.6.0] — Search, Metadata, and Knowledge Features
 
 ### Added

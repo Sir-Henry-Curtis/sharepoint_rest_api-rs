@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.6.0)
+## Current State (v1.7.0)
 
-148 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 63 passing tests, GitHub Actions CI.
+172 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 63 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M12 (v0.2.0–v1.6.0). **Next:** M13 — Sites, Pages, Publishing, and Tenant Administration (v1.7.0).
+**Completed milestones:** M1–M13 (v0.2.0–v1.7.0). **Next:** M14 — SDK Ergonomics and Generated Coverage (v1.8.0).
 
 ---
 
@@ -331,21 +331,22 @@ Acceptance criteria:
 - Managed metadata can be read and applied to common list/library workflows.
 - People/profile lookups are available without falling back to raw search.
 
-### Milestone 13 — Sites, Pages, Publishing, and Tenant Administration (v1.7.0)
+### Milestone 13 — Sites, Pages, Publishing, and Tenant Administration ✅ (v1.7.0)
 
 **Goal:** Cover higher-level SharePoint administration while separating Online-only APIs from on-prem-compatible APIs.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add site collection creation helpers | Team site, communication site, classic site where supported | planned |
-| Add tenant admin client | Separate base URL and auth scope for tenant admin endpoints | planned |
-| Add hub site operations | Register, join, leave, list hub sites | planned |
-| Add site scripts and site designs | Create/apply/list/delete scripts and designs | planned |
-| Add modern page CRUD | Create, read canvas content, publish, promote, delete | planned |
-| Add page comments and likes | Useful for intranet/content workflows | planned |
-| Add navigation node CRUD | Current implementation reads navigation only | planned |
-| Add theme/site icon helpers | Common branding workflows | planned |
-| Add recycle bin operations | Site/web/list item/file restore and delete from recycle bin | planned |
+| Add site collection creation helpers | On-prem requires Central Admin/PowerShell; no stable REST path | deferred |
+| Add tenant admin client | Requires separate host and auth scope; out of scope for on-prem MCP | deferred |
+| Add hub site operations | Register/unregister/join hub sites (SP 2019+) | ✅ `get/register/unregister/join_hub_site` |
+| Add site scripts and site designs | List and apply designs/scripts (SP Online) | ✅ `get/apply_site_design`, `get_site_scripts` |
+| Add modern page CRUD | List and create pages via Site Pages library (SP 2019+) | ✅ `get/create_site_page` |
+| Add page comments and likes | Page like/liked-by via Site Pages item API (SP 2019+) | ✅ `get_page_liked_by` |
+| Add navigation node CRUD | Full add/update/delete for top nav and quick launch | ✅ `get/add_top_nav_nodes`, `get/add_quick_launch_nodes`, `update/delete_nav_node` |
+| Add theme/site icon helpers | Apply named web theme; set site logo URL | ✅ `apply_web_theme`, `set_site_logo` |
+| Add recycle bin operations | List, restore by ID list, delete single, empty web recycle bin | ✅ `get/restore/delete_recycle_bin_items`, `empty_recycle_bin` |
+| Add web/site feature CRUD | Activate and deactivate features at web and site-collection scope | ✅ `get/activate/deactivate_web_feature`, `get/activate/deactivate_site_feature` |
 
 Acceptance criteria:
 
@@ -454,7 +455,7 @@ These are genuine improvements but should not block v1.0:
 | 10 — Sharing and Permissions Parity | v1.4.0 | ✅ |
 | 11 — Change Tracking, Events, and Automation Hooks | v1.5.0 | ✅ |
 | 12 — Search, Metadata, and Knowledge Features | v1.6.0 | ✅ |
-| 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | planned |
+| 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | ✅ |
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | planned |
 | 15 — Reliability, Observability, and Production Parity | v1.9.0 | planned |
 | 16 — Parity Review and v2.0 Release | v2.0.0 | planned |

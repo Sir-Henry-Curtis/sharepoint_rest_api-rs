@@ -1,8 +1,13 @@
 pub mod alerts;
 pub mod changes;
 pub mod events;
+pub mod features;
 pub mod files;
+pub mod hubsites;
+pub mod navigation;
+pub mod pages;
 pub mod profiles;
+pub mod recyclebin;
 pub mod taxonomy;
 pub mod items;
 pub mod lists;

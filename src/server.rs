@@ -587,6 +587,98 @@ pub struct RawPostParam {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct NavNodeParams {
+    #[schemars(description = "Display title of the navigation node")]
+    pub title: String,
+    #[schemars(description = "URL the node links to (server-relative or absolute)")]
+    pub url: String,
+    #[schemars(description = "True if the URL is external to the site (default false)")]
+    pub is_external: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct NavNodeIdParam {
+    #[schemars(description = "Integer ID of the navigation node (from sp_get_top_nav_nodes or sp_get_quick_launch_nodes)")]
+    pub node_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateNavNodeParams {
+    #[schemars(description = "Integer ID of the navigation node to update")]
+    pub node_id: u64,
+    #[schemars(description = "New display title (optional)")]
+    pub title: Option<String>,
+    #[schemars(description = "New URL (optional)")]
+    pub url: Option<String>,
+    #[schemars(description = "Whether the link is external (optional)")]
+    pub is_external: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RecycleBinItemParam {
+    #[schemars(description = "GUID of the recycle bin item (from sp_get_recycle_bin)")]
+    pub item_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RestoreRecycleBinParams {
+    #[schemars(description = "One or more recycle bin item GUIDs to restore (comma-separated)")]
+    pub item_ids: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FeatureIdParam {
+    #[schemars(description = "Feature GUID, e.g. 'B21B090C-C796-4B0F-AC0F-7EF1659E20B5'")]
+    pub feature_id: String,
+    #[schemars(description = "Force activation even if already active (default false)")]
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeactivateFeatureParam {
+    #[schemars(description = "Feature GUID to deactivate")]
+    pub feature_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PageItemIdParam {
+    #[schemars(description = "Integer item ID of the page in the Site Pages library")]
+    pub item_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreatePageParams {
+    #[schemars(description = "Title for the new page")]
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct HubSiteIdParam {
+    #[schemars(description = "Hub site GUID (from sp_get_hub_sites)")]
+    pub hub_site_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ApplySiteDesignParams {
+    #[schemars(description = "Site design GUID (from sp_get_site_designs)")]
+    pub design_id: String,
+    #[schemars(description = "Absolute URL of the web to apply the design to")]
+    pub web_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ApplyThemeParams {
+    #[schemars(description = "Theme name, e.g. 'Office', 'Teal', 'Blue'")]
+    pub theme_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetSiteLogoParams {
+    #[schemars(description = "Server-relative URL of the logo image, e.g. '/sites/mysite/SiteAssets/logo.png'")]
+    pub logo_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuerySuggestionsParams {
     #[schemars(description = "Partial query string to get completions for")]
     pub query: String,
@@ -2052,6 +2144,211 @@ impl SharePointServer {
         let action = p.action.as_deref().unwrap_or("view");
         let url = self.client.wopi_frame_url(&p.url, action);
         ok(json!({ "wopi_frame_url": url, "action": action, "file_url": p.url }))
+    }
+
+    // ── Navigation ────────────────────────────────────────────────────────────
+
+    #[tool(description = "List all nodes in the site's top navigation bar.")]
+    async fn sp_get_top_nav_nodes(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_top_nav_nodes().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all nodes in the site's quick launch (left navigation) bar.")]
+    async fn sp_get_quick_launch_nodes(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_quick_launch_nodes().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Add a navigation node to the top navigation bar.")]
+    async fn sp_add_top_nav_node(&self, Parameters(p): Parameters<NavNodeParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_top_nav_node(&p.title, &p.url, p.is_external.unwrap_or(false)).await);
+        ok(v)
+    }
+
+    #[tool(description = "Add a navigation node to the quick launch (left nav) bar.")]
+    async fn sp_add_quick_launch_node(&self, Parameters(p): Parameters<NavNodeParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_quick_launch_node(&p.title, &p.url, p.is_external.unwrap_or(false)).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update an existing navigation node's title, URL, or external flag by its integer ID.")]
+    async fn sp_update_nav_node(&self, Parameters(p): Parameters<UpdateNavNodeParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .update_nav_node(p.node_id, p.title.as_deref(), p.url.as_deref(), p.is_external)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a navigation node by its integer ID. Removes it from whichever nav bar it belongs to.")]
+    async fn sp_delete_nav_node(&self, Parameters(p): Parameters<NavNodeIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_nav_node(p.node_id).await);
+        ok(v)
+    }
+
+    // ── Recycle bin ───────────────────────────────────────────────────────────
+
+    #[tool(description = "List all items in the web recycle bin (first stage). Each item has an Id GUID, Title, DeletedDate, and DeletedByName.")]
+    async fn sp_get_recycle_bin(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_recycle_bin_items().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Restore one or more items from the recycle bin. Provide item GUIDs from sp_get_recycle_bin as a comma-separated string.")]
+    async fn sp_restore_recycle_bin_items(&self, Parameters(p): Parameters<RestoreRecycleBinParams>) -> CallToolResult {
+        guard_write!(self);
+        let ids: Vec<&str> = p.item_ids.split(',').map(str::trim).collect();
+        let v = try_sp!(self.client.restore_recycle_bin_items(&ids).await);
+        ok(v)
+    }
+
+    #[tool(description = "Permanently delete a single item from the recycle bin by its GUID. This cannot be undone.")]
+    async fn sp_delete_recycle_bin_item(&self, Parameters(p): Parameters<RecycleBinItemParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_recycle_bin_item(&p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Permanently delete all items in the web recycle bin (empty recycle bin). This cannot be undone.")]
+    async fn sp_empty_recycle_bin(&self) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.empty_recycle_bin().await);
+        ok(v)
+    }
+
+    // ── Web features ──────────────────────────────────────────────────────────
+
+    #[tool(description = "List all activated features on the current web. Each feature has a DefinitionId GUID and DisplayName.")]
+    async fn sp_get_web_features(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_web_features().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Activate a web-scoped SharePoint feature by its GUID. Use force=true to re-activate an already-active feature.")]
+    async fn sp_activate_web_feature(&self, Parameters(p): Parameters<FeatureIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.activate_web_feature(&p.feature_id, p.force.unwrap_or(false)).await);
+        ok(v)
+    }
+
+    #[tool(description = "Deactivate a web-scoped SharePoint feature by its GUID.")]
+    async fn sp_deactivate_web_feature(&self, Parameters(p): Parameters<DeactivateFeatureParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.deactivate_web_feature(&p.feature_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "List all activated features on the site collection. Each feature has a DefinitionId GUID and DisplayName.")]
+    async fn sp_get_site_features(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_features().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Activate a site-collection-scoped SharePoint feature by its GUID.")]
+    async fn sp_activate_site_feature(&self, Parameters(p): Parameters<FeatureIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.activate_site_feature(&p.feature_id, p.force.unwrap_or(false)).await);
+        ok(v)
+    }
+
+    #[tool(description = "Deactivate a site-collection-scoped SharePoint feature by its GUID.")]
+    async fn sp_deactivate_site_feature(&self, Parameters(p): Parameters<DeactivateFeatureParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.deactivate_site_feature(&p.feature_id).await);
+        ok(v)
+    }
+
+    // ── Modern pages ──────────────────────────────────────────────────────────
+
+    #[tool(description = "List all pages in the Site Pages library. Returns metadata for each page including Title, FileRef, Modified, and Author. Requires SP 2019+.")]
+    async fn sp_get_site_pages(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_pages().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Create a new modern page in the Site Pages library. After creation, use sp_publish_file with the page's FileRef to make it visible. Requires SP 2019+.")]
+    async fn sp_create_site_page(&self, Parameters(p): Parameters<CreatePageParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_site_page(&p.title).await);
+        ok(v)
+    }
+
+    #[tool(description = "List users who have liked a page. Provide the item ID from sp_get_site_pages. Requires SP 2019+ or SharePoint Online.")]
+    async fn sp_get_page_liked_by(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_page_liked_by(p.item_id).await);
+        ok_vec(v)
+    }
+
+    // ── Hub sites ─────────────────────────────────────────────────────────────
+
+    #[tool(description = "List all hub sites in the tenant. Requires SharePoint 2019+ or SharePoint Online.")]
+    async fn sp_get_hub_sites(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_hub_sites().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Register the current site collection as a hub site. Requires SP 2019+.")]
+    async fn sp_register_hub_site(&self) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.register_hub_site().await);
+        ok(v)
+    }
+
+    #[tool(description = "Unregister the current site collection from being a hub site. Requires SP 2019+.")]
+    async fn sp_unregister_hub_site(&self) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.unregister_hub_site().await);
+        ok(v)
+    }
+
+    #[tool(description = "Associate the current site with a hub site by the hub's GUID. Requires SP 2019+.")]
+    async fn sp_join_hub_site(&self, Parameters(p): Parameters<HubSiteIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.join_hub_site(&p.hub_site_id).await);
+        ok(v)
+    }
+
+    // ── Site designs and scripts (SharePoint Online) ──────────────────────────
+
+    #[tool(description = "List all site designs available in the tenant. SharePoint Online only.")]
+    async fn sp_get_site_designs(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_designs().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Apply a site design to a web by its GUID and the web's absolute URL. SharePoint Online only.")]
+    async fn sp_apply_site_design(&self, Parameters(p): Parameters<ApplySiteDesignParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.apply_site_design(&p.design_id, &p.web_url).await);
+        ok(v)
+    }
+
+    #[tool(description = "List all site scripts available in the tenant. SharePoint Online only.")]
+    async fn sp_get_site_scripts(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_scripts().await);
+        ok_vec(v)
+    }
+
+    // ── Theme / branding ──────────────────────────────────────────────────────
+
+    #[tool(description = "Apply a named theme to the current web, e.g. 'Office', 'Teal', 'Blue'.")]
+    async fn sp_apply_web_theme(&self, Parameters(p): Parameters<ApplyThemeParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.apply_web_theme(&p.theme_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Set the site logo image by providing a server-relative URL to the image file.")]
+    async fn sp_set_site_logo(&self, Parameters(p): Parameters<SetSiteLogoParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.set_site_logo(&p.logo_url).await);
+        ok(v)
     }
 
     // ── Change tracking ───────────────────────────────────────────────────────
