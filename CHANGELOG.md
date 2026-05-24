@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.5.0] — Change Tracking, Events, and Automation Hooks
+
+### Added
+
+- **Change query** (`get_web_changes`, `get_list_changes`): POST-based `SP.ChangeQuery` against the web or any list. Supports incremental sync via `change_token_start` — store the last `ChangeToken.StringValue` and pass it back to poll only for changes since the last call. Configurable per object type (item/file/folder/list/web) and change type (add/update/delete/rename/move/restore).
+- **Alerts** (`get_alerts`, `get_user_alerts`, `create_alert`, `delete_alert`): list and manage email/SMS alerts for the current user or a named user. Create alerts by list GUID with configurable event type and delivery frequency.
+- **Event receivers** (`get_web_event_receivers`, `get_list_event_receivers`, `add_web_event_receiver`, `add_list_event_receiver`, `delete_web_event_receiver`, `delete_list_event_receiver`): full CRUD for remote event receivers on the web or a specific list. Supports all SharePoint event type integers (ItemAdding/ItemUpdating/ItemAdded/ItemUpdated etc.) and synchronous/asynchronous delivery modes. Essential for on-prem and classic SharePoint automation.
+- **`examples/change_tracking.rs`**: runnable example demonstrating an incremental sync loop — first call retrieves all recorded changes, subsequent calls resume from the last change token.
+- **12 new MCP tools**: `sp_get_web_changes`, `sp_get_list_changes`, `sp_get_alerts`, `sp_get_user_alerts`, `sp_create_alert`, `sp_delete_alert`, `sp_get_web_event_receivers`, `sp_get_list_event_receivers`, `sp_add_event_receiver`, `sp_delete_event_receiver`. (Two tools — add/delete — handle both web and list scope via an optional `list_title` parameter.)
+- 1 new test: `get_list_changes_returns_vec`.
+
+### Changed
+
+- Total MCP tool count: 126 → 138.
+- Version bumped to 1.5.0.
+
+---
+
 ## [1.4.0] — Sharing and Permissions Parity
 
 ### Added

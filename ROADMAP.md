@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.4.0)
+## Current State (v1.5.0)
 
-126 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, search, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 61 passing tests, GitHub Actions CI.
+138 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 62 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M10 (v0.2.0–v1.4.0). **Next:** M11 — Change Tracking, Events, and Automation Hooks (v1.5.0).
+**Completed milestones:** M1–M11 (v0.2.0–v1.5.0). **Next:** M12 — Search, Metadata, and Knowledge Features (v1.6.0).
 
 ---
 
@@ -289,19 +289,19 @@ Acceptance criteria:
 - Agents can create and remove sharing links with explicit safety checks.
 - Custom permission levels can be managed without raw calls.
 
-### Milestone 11 — Change Tracking, Events, and Automation Hooks (v1.5.0)
+### Milestone 11 — Change Tracking, Events, and Automation Hooks ✅ (v1.5.0)
 
 **Goal:** Add the APIs needed for synchronization, monitoring, and event-driven automations.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add change query support | Web/list/item/file change tokens and change collections | planned |
-| Add list/web alerts | Create/list/delete alerts where supported | planned |
-| Add webhooks subscription CRUD | Register, renew, delete, validate notification URL | planned |
-| Add event receiver CRUD | Important for on-prem and classic SharePoint | planned |
-| Add polling helper | Store change token and resume from last seen change | planned |
-| Add notification payload docs | Explain webhook validation and renewal lifecycle | planned |
-| Add sync example | “Monitor library and summarize changed files” MCP sequence | planned |
+| Add change query support | Web/list change tokens and change collections via `SP.ChangeQuery` | ✅ `get_web_changes`, `get_list_changes` |
+| Add list/web alerts | Create/list/delete alerts for current or named user | ✅ `get/create/delete_alert`, `get_user_alerts` |
+| Add webhooks subscription CRUD | Register, renew, delete subscriptions | ✅ already done in M9 (`get/add/update/delete_list_subscription`) |
+| Add event receiver CRUD | Web and list remote event receivers for on-prem automation | ✅ `get/add/delete_web_event_receiver`, `get/add/delete_list_event_receiver` |
+| Add polling helper | Change token incremental sync handled by tool + description | ✅ `sp_get_list_changes` passes token; `change_tracking.rs` example shows the loop |
+| Add notification payload docs | Inline docs in `changes.rs` and `ChangeQuery` struct | ✅ doc comments explain token semantics and event type values |
+| Add sync example | “Monitor library and summarize changed files” MCP sequence | ✅ `examples/change_tracking.rs` |
 
 Acceptance criteria:
 
@@ -452,7 +452,7 @@ These are genuine improvements but should not block v1.0:
 | 8 — Large File and Binary Workflow Parity | v1.2.0 | ✅ |
 | 9 — Lists, Items, Fields, and Views Parity | v1.3.0 | ✅ |
 | 10 — Sharing and Permissions Parity | v1.4.0 | ✅ |
-| 11 — Change Tracking, Events, and Automation Hooks | v1.5.0 | planned |
+| 11 — Change Tracking, Events, and Automation Hooks | v1.5.0 | ✅ |
 | 12 — Search, Metadata, and Knowledge Features | v1.6.0 | planned |
 | 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | planned |
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | planned |

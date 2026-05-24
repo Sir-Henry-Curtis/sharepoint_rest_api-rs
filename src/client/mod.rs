@@ -1,3 +1,6 @@
+pub mod alerts;
+pub mod changes;
+pub mod events;
 pub mod files;
 pub mod items;
 pub mod lists;

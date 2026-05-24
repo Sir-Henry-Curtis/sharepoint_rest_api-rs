@@ -11,7 +11,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::client::{items::{CamlQuery, ItemQuery}, search::SearchQuery, SharePointClient};
+use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, search::SearchQuery, SharePointClient};
 use crate::config::Config;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -698,6 +698,80 @@ pub struct SearchPrincipalsParams {
     pub query: String,
     #[schemars(description = "Maximum number of suggestions to return (default 50)")]
     pub max_suggestions: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangeQueryParams {
+    #[schemars(description = "Title of the list to query. Omit to query web-level changes.")]
+    pub list_title: Option<String>,
+    #[schemars(description = "Resume from this change token (the StringValue from a prior change object). Omit for all recorded changes.")]
+    pub change_token: Option<String>,
+    #[schemars(description = "Include added items/files/folders (default true)")]
+    pub add: Option<bool>,
+    #[schemars(description = "Include updated items/files/folders (default true)")]
+    pub update: Option<bool>,
+    #[schemars(description = "Include deleted items/files/folders (default true)")]
+    pub delete_object: Option<bool>,
+    #[schemars(description = "Include renames (default true)")]
+    pub rename: Option<bool>,
+    #[schemars(description = "Include moves (default true)")]
+    pub move_: Option<bool>,
+    #[schemars(description = "Include restores from recycle bin (default true)")]
+    pub restore: Option<bool>,
+    #[schemars(description = "Track item changes (default true)")]
+    pub item: Option<bool>,
+    #[schemars(description = "Track file changes (default true)")]
+    pub file: Option<bool>,
+    #[schemars(description = "Track folder changes (default true)")]
+    pub folder: Option<bool>,
+    #[schemars(description = "Track list-level changes (default false)")]
+    pub list: Option<bool>,
+    #[schemars(description = "Track web-level changes (default false)")]
+    pub web: Option<bool>,
+    #[schemars(description = "Recurse into all sub-folders (default false)")]
+    pub recursive_all: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateAlertParams {
+    #[schemars(description = "Alert display title")]
+    pub title: String,
+    #[schemars(description = "GUID of the list to alert on (from sp_get_list Id field)")]
+    pub list_id: String,
+    #[schemars(description = "Event type: 1=All changes, 2=Item added, 3=Item changed, 4=Item deleted")]
+    pub event_type: u32,
+    #[schemars(description = "Delivery frequency: 0=Immediately, 1=Daily, 2=Weekly")]
+    pub frequency: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AlertIdParam {
+    #[schemars(description = "Alert GUID (from sp_get_alerts)")]
+    pub alert_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddEventReceiverParams {
+    #[schemars(description = "Optional list title. Omit to register on the web.")]
+    pub list_title: Option<String>,
+    #[schemars(description = "Display name for the event receiver")]
+    pub name: String,
+    #[schemars(description = "HTTPS URL that SharePoint will call when the event fires")]
+    pub receiver_url: String,
+    #[schemars(description = "Event type integer. Common values: 10001=ItemAdding, 10002=ItemUpdating, 10003=ItemDeleting, 10201=ItemAdded, 10202=ItemUpdated, 10203=ItemDeleted")]
+    pub event_type: u32,
+    #[schemars(description = "Execution order for this receiver among multiple receivers (default 10000)")]
+    pub sequence_number: Option<u32>,
+    #[schemars(description = "1=Synchronous (fires before event completes), 2=Asynchronous (fires after). Default 2.")]
+    pub synchronization: Option<u8>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteEventReceiverParams {
+    #[schemars(description = "Optional list title. Omit to delete from the web.")]
+    pub list_title: Option<String>,
+    #[schemars(description = "Event receiver GUID (from sp_get_web_event_receivers or sp_get_list_event_receivers)")]
+    pub receiver_id: String,
 }
 
 // ── MCP Tools ─────────────────────────────────────────────────────────────────
@@ -1839,6 +1913,140 @@ impl SharePointServer {
         let action = p.action.as_deref().unwrap_or("view");
         let url = self.client.wopi_frame_url(&p.url, action);
         ok(json!({ "wopi_frame_url": url, "action": action, "file_url": p.url }))
+    }
+
+    // ── Change tracking ───────────────────────────────────────────────────────
+
+    #[tool(description = "Query changes at the web (site) level using SP.ChangeQuery. Returns an array of change objects each with ChangeType, ChangeToken.StringValue, and (where applicable) ItemId, ListId. Use the last ChangeToken.StringValue as change_token on the next call to poll for new changes incrementally.")]
+    async fn sp_get_web_changes(&self, Parameters(p): Parameters<ChangeQueryParams>) -> CallToolResult {
+        let q = ChangeQuery {
+            change_token_start: p.change_token.as_deref(),
+            add: p.add.unwrap_or(true),
+            update: p.update.unwrap_or(true),
+            delete_object: p.delete_object.unwrap_or(true),
+            rename: p.rename.unwrap_or(true),
+            move_: p.move_.unwrap_or(true),
+            restore: p.restore.unwrap_or(true),
+            item: p.item.unwrap_or(true),
+            file: p.file.unwrap_or(true),
+            folder: p.folder.unwrap_or(true),
+            list: p.list.unwrap_or(false),
+            web: p.web.unwrap_or(false),
+            recursive_all: p.recursive_all.unwrap_or(false),
+        };
+        let v = try_sp!(self.client.get_web_changes(&q).await);
+        ok_vec_guided(
+            v,
+            "Store the last ChangeToken.StringValue and pass it as change_token on your next sp_get_web_changes call to poll for new changes only.",
+            "Summarise what changed: how many additions, updates, and deletions. Note which lists or items were affected.",
+        )
+    }
+
+    #[tool(description = "Query changes on a specific list using SP.ChangeQuery. Returns change objects with ChangeType and ChangeToken.StringValue. Pass the last token back as change_token to continue an incremental sync loop.")]
+    async fn sp_get_list_changes(&self, Parameters(p): Parameters<ChangeQueryParams>) -> CallToolResult {
+        let list_title = match &p.list_title {
+            Some(t) => t.clone(),
+            None => return sp_err("list_title is required for sp_get_list_changes"),
+        };
+        let q = ChangeQuery {
+            change_token_start: p.change_token.as_deref(),
+            add: p.add.unwrap_or(true),
+            update: p.update.unwrap_or(true),
+            delete_object: p.delete_object.unwrap_or(true),
+            rename: p.rename.unwrap_or(true),
+            move_: p.move_.unwrap_or(true),
+            restore: p.restore.unwrap_or(true),
+            item: p.item.unwrap_or(true),
+            file: p.file.unwrap_or(true),
+            folder: p.folder.unwrap_or(true),
+            list: p.list.unwrap_or(false),
+            web: p.web.unwrap_or(false),
+            recursive_all: p.recursive_all.unwrap_or(false),
+        };
+        let v = try_sp!(self.client.get_list_changes(&list_title, &q).await);
+        ok_vec_guided(
+            v,
+            "Store the last ChangeToken.StringValue and pass it as change_token on your next sp_get_list_changes call to resume from that point.",
+            "Summarise the changes: counts by ChangeType, affected item IDs, and whether any items were deleted vs updated.",
+        )
+    }
+
+    // ── Alerts ────────────────────────────────────────────────────────────────
+
+    #[tool(description = "List all email/SMS alerts configured for the currently authenticated user.")]
+    async fn sp_get_alerts(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_alerts().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all alerts configured for a specific user by login name.")]
+    async fn sp_get_user_alerts(&self, Parameters(p): Parameters<UserLoginParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_user_alerts(&p.login_name).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Create an alert on a list for the current user. Event types: 1=All changes, 2=Item added, 3=Item changed, 4=Item deleted. Frequency: 0=Immediately, 1=Daily, 2=Weekly.")]
+    async fn sp_create_alert(&self, Parameters(p): Parameters<CreateAlertParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_alert(&p.title, &p.list_id, p.event_type, p.frequency)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete an alert by its GUID.")]
+    async fn sp_delete_alert(&self, Parameters(p): Parameters<AlertIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_alert(&p.alert_id).await);
+        ok(v)
+    }
+
+    // ── Event receivers ───────────────────────────────────────────────────────
+
+    #[tool(description = "List all remote event receivers registered on the current web.")]
+    async fn sp_get_web_event_receivers(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_web_event_receivers().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all remote event receivers registered on a specific list.")]
+    async fn sp_get_list_event_receivers(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_event_receivers(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Register a remote event receiver on the web or a specific list. If list_title is provided the receiver is scoped to that list; otherwise it is registered at the web level. Common event_type values: 10001=ItemAdding, 10002=ItemUpdating, 10003=ItemDeleting, 10201=ItemAdded, 10202=ItemUpdated, 10203=ItemDeleted. synchronization: 1=sync (before), 2=async (after).")]
+    async fn sp_add_event_receiver(&self, Parameters(p): Parameters<AddEventReceiverParams>) -> CallToolResult {
+        guard_write!(self);
+        let seq = p.sequence_number.unwrap_or(10000);
+        let sync = p.synchronization.unwrap_or(2);
+        let v = if let Some(ref list_title) = p.list_title {
+            try_sp!(
+                self.client
+                    .add_list_event_receiver(list_title, &p.name, &p.receiver_url, p.event_type, seq, sync)
+                    .await
+            )
+        } else {
+            try_sp!(
+                self.client
+                    .add_web_event_receiver(&p.name, &p.receiver_url, p.event_type, seq, sync)
+                    .await
+            )
+        };
+        ok(v)
+    }
+
+    #[tool(description = "Delete a remote event receiver by GUID. If list_title is provided the receiver is removed from that list; otherwise it is removed from the web.")]
+    async fn sp_delete_event_receiver(&self, Parameters(p): Parameters<DeleteEventReceiverParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = if let Some(ref list_title) = p.list_title {
+            try_sp!(self.client.delete_list_event_receiver(list_title, &p.receiver_id).await)
+        } else {
+            try_sp!(self.client.delete_web_event_receiver(&p.receiver_id).await)
+        };
+        ok(v)
     }
 
     // ── Utility ───────────────────────────────────────────────────────────────
