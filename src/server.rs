@@ -11,7 +11,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, search::SearchQuery, SharePointClient};
+use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, search::{normalize_search_rows, SearchQuery}, SharePointClient};
 use crate::config::Config;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -584,6 +584,58 @@ pub struct RawPostParam {
     pub path: String,
     #[schemars(description = "JSON body to send")]
     pub body: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QuerySuggestionsParams {
+    #[schemars(description = "Partial query string to get completions for")]
+    pub query: String,
+    #[schemars(description = "Maximum number of suggestions to return (default 10)")]
+    pub count: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TermGroupIdParam {
+    #[schemars(description = "Term group GUID (from sp_get_term_store_groups)")]
+    pub group_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TermSetIdParam {
+    #[schemars(description = "Term set GUID (from sp_get_term_sets)")]
+    pub set_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateTermParams {
+    #[schemars(description = "Term set GUID (from sp_get_term_sets)")]
+    pub set_id: String,
+    #[schemars(description = "Display label for the new term")]
+    pub label: String,
+    #[schemars(description = "BCP-47 language tag for the label, e.g. 'en-US'")]
+    pub language_tag: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteTermParams {
+    #[schemars(description = "Term set GUID")]
+    pub set_id: String,
+    #[schemars(description = "Term GUID to delete (from sp_get_terms)")]
+    pub term_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UserAccountParam {
+    #[schemars(description = "User account name (claims login), e.g. 'i:0#.w|domain\\\\user'")]
+    pub account_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DocumentCardParams {
+    #[schemars(description = "Title of the list or library containing the item")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1287,8 +1339,9 @@ impl SharePointServer {
             refiners: p.refiners.as_deref(),
             refinement_filters: p.refinement_filters.as_deref(),
         };
-        let v = try_sp!(self.client.search(q).await);
-        ok_guided(v,
+        let rows_obj = try_sp!(self.client.search(q).await);
+        let items = normalize_search_rows(rows_obj);
+        ok_vec_guided(items,
             "- To read a file found in results: call `sp_download_file_by_url` with the `Path` value\n\
              - To get server-relative file metadata: call `sp_get_file` using the path from `OriginalPath`\n\
              - For more results: increase `row_limit` or use `start_row` to paginate",
@@ -1298,10 +1351,32 @@ impl SharePointServer {
         )
     }
 
+    #[tool(description = "Search the SharePoint index using a POST request — identical parameters to sp_search but avoids URL length limits for complex queries with many select properties or refinement filters. Results are returned as flat key-value objects (normalized from SharePoint's verbose Cells format).")]
+    async fn sp_search_post(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
+        let q = SearchQuery {
+            querytext: &p.query,
+            source_id: None,
+            select_properties: p.select_properties.as_deref(),
+            start_row: p.start_row,
+            row_limit: p.row_limit.or(Some(10)),
+            sort_list: p.sort_list.as_deref(),
+            refiners: p.refiners.as_deref(),
+            refinement_filters: p.refinement_filters.as_deref(),
+        };
+        let rows_obj = try_sp!(self.client.search_post(q).await);
+        let items = normalize_search_rows(rows_obj);
+        ok_vec_guided(items,
+            "- To read a file: call `sp_download_file_by_url` with the `Path` field\n\
+             - For pagination: increment `start_row` by `row_limit`",
+            "Present each result with its title, content type, last modified date, and full path URL."
+        )
+    }
+
     #[tool(description = "Search for people in the SharePoint user profile store. Returns display name, job title, department, email, and phone.")]
     async fn sp_search_people(&self, Parameters(p): Parameters<PeopleSearchParams>) -> CallToolResult {
-        let v = try_sp!(self.client.search_people(&p.query, p.row_limit.or(Some(10))).await);
-        ok_guided(v,
+        let rows_obj = try_sp!(self.client.search_people(&p.query, p.row_limit.or(Some(10))).await);
+        let items = normalize_search_rows(rows_obj);
+        ok_vec_guided(items,
             "- To get full user details or group membership: call `sp_get_user_by_login` with the `AccountName` value",
             "Present the user with: each person's display name, job title, department, and email address."
         )
@@ -1310,6 +1385,70 @@ impl SharePointServer {
     #[tool(description = "Get search query suggestions for autocomplete based on a partial query string.")]
     async fn sp_suggest(&self, Parameters(p): Parameters<SuggestParam>) -> CallToolResult {
         let v = try_sp!(self.client.suggest(&p.query).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get query suggestions and popular completions for a partial search string. Returns an array of suggested query strings.")]
+    async fn sp_get_query_suggestions(&self, Parameters(p): Parameters<QuerySuggestionsParams>) -> CallToolResult {
+        let count = p.count.unwrap_or(10);
+        let v = try_sp!(self.client.get_query_suggestions(&p.query, count).await);
+        ok(v)
+    }
+
+    // ── Managed Metadata (Term Store v2.1 — SP 2019+ / Online) ───────────────
+
+    #[tool(description = "List all term groups in the default term store. Requires SharePoint 2019+ or SharePoint Online (uses the v2.1 API).")]
+    async fn sp_get_term_store_groups(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_term_store_groups().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all term sets within a term group. Provide the group GUID from sp_get_term_store_groups. Requires SP 2019+.")]
+    async fn sp_get_term_sets(&self, Parameters(p): Parameters<TermGroupIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_term_sets(&p.group_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all terms in a term set. Provide the set GUID from sp_get_term_sets. Requires SP 2019+.")]
+    async fn sp_get_terms(&self, Parameters(p): Parameters<TermSetIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_terms(&p.set_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Create a new term in a term set. Provide the set GUID, display label, and BCP-47 language tag (default 'en-US'). Requires SP 2019+.")]
+    async fn sp_create_term(&self, Parameters(p): Parameters<CreateTermParams>) -> CallToolResult {
+        guard_write!(self);
+        let lang = p.language_tag.as_deref().unwrap_or("en-US");
+        let v = try_sp!(self.client.create_term(&p.set_id, &p.label, lang).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a term by its GUID from a term set. This is permanent. Requires SP 2019+.")]
+    async fn sp_delete_term(&self, Parameters(p): Parameters<DeleteTermParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_term(&p.set_id, &p.term_id).await);
+        ok(v)
+    }
+
+    // ── User profiles ─────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all user profile properties for the currently authenticated user via the SharePoint People Manager API.")]
+    async fn sp_get_my_profile(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_my_profile().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get all user profile properties for a specific user by their account name (claims login, e.g. 'i:0#.w|domain\\\\user').")]
+    async fn sp_get_user_profile(&self, Parameters(p): Parameters<UserAccountParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_user_profile(&p.account_name).await);
+        ok(v)
+    }
+
+    // ── Document knowledge card ───────────────────────────────────────────────
+
+    #[tool(description = "Assemble a knowledge card for a list item: metadata (with file and author expansion), effective permissions for the current user, version count, and the 5 most recent versions — all in a single call. Partial failures (e.g. versioning not enabled) appear as error fields so the agent always receives what is available.")]
+    async fn sp_get_document_card(&self, Parameters(p): Parameters<DocumentCardParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_document_card(&p.list_title, p.item_id).await);
         ok(v)
     }
 

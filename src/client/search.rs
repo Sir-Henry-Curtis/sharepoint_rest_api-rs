@@ -1,9 +1,8 @@
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::error::SpResult;
 use super::SharePointClient;
 
-// Source ID for People search (well-known SharePoint GUID)
 const PEOPLE_SOURCE_ID: &str = "B09A7990-05EA-4AF9-81EF-EDFAB16C4E31";
 
 pub struct SearchQuery<'a> {
@@ -17,12 +16,42 @@ pub struct SearchQuery<'a> {
     pub refinement_filters: Option<&'a str>,
 }
 
+/// Flatten a SharePoint search Rows object (`{"results": [...]}`) into a
+/// plain `Vec<{Key: Value}>` map — removing the verbose `Cells.results[{Key,Value}]`
+/// wrapper that makes raw search responses hard for agents to consume.
+pub fn normalize_search_rows(rows_obj: Value) -> Vec<Value> {
+    let results = rows_obj
+        .get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    results
+        .into_iter()
+        .map(|row| {
+            let cells = row
+                .pointer("/Cells/results")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut map = serde_json::Map::new();
+            for cell in cells {
+                if let (Some(k), Some(v)) = (cell["Key"].as_str(), cell.get("Value")) {
+                    if !v.is_null() {
+                        map.insert(k.to_string(), v.clone());
+                    }
+                }
+            }
+            Value::Object(map)
+        })
+        .collect()
+}
+
 impl SharePointClient {
     pub async fn search(&self, q: SearchQuery<'_>) -> SpResult<Value> {
         let mut params: Vec<(&str, String)> = vec![
             ("querytext", format!("'{}'", q.querytext.replace('\'', "''"))),
         ];
-
         if let Some(sid) = q.source_id {
             params.push(("sourceid", format!("'{}'", sid)));
         }
@@ -44,12 +73,52 @@ impl SharePointClient {
         if let Some(rf) = q.refinement_filters {
             params.push(("refinementfilters", format!("'{}'", rf)));
         }
-
         let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let v = self.get_with_query("/search/query", &pairs).await?;
-
-        // Navigate to PrimaryQueryResult.RelevantResults.Table.Rows.results
         Ok(v.pointer("/d/query/PrimaryQueryResult/RelevantResults/Table/Rows")
+            .cloned()
+            .unwrap_or(v))
+    }
+
+    /// POST-based search — identical parameters to `search` but avoids URL length
+    /// limits for large queries with many select properties or refinement filters.
+    pub async fn search_post(&self, q: SearchQuery<'_>) -> SpResult<Value> {
+        let mut req = json!({
+            "__metadata": { "type": "Microsoft.Office.Server.Search.REST.SearchRequest" },
+            "Querytext": q.querytext
+        });
+        if let Some(sid) = q.source_id {
+            req["SourceId"] = json!(sid);
+        }
+        if let Some(sp) = q.select_properties {
+            let props: Vec<&str> = sp.split(',').map(str::trim).collect();
+            req["SelectProperties"] = json!({
+                "__metadata": { "type": "Collection(Edm.String)" },
+                "results": props
+            });
+        }
+        if let Some(sr) = q.start_row {
+            req["StartRow"] = json!(sr);
+        }
+        if let Some(rl) = q.row_limit {
+            req["RowLimit"] = json!(rl);
+        }
+        if let Some(sl) = q.sort_list {
+            req["SortList"] = json!(sl);
+        }
+        if let Some(r) = q.refiners {
+            req["Refiners"] = json!(r);
+        }
+        if let Some(rf) = q.refinement_filters {
+            req["RefinementFilters"] = json!({
+                "__metadata": { "type": "Collection(Edm.String)" },
+                "results": [rf]
+            });
+        }
+        let body = json!({ "request": req });
+        let v = self.post("/search/postquery", &body).await?;
+        Ok(v.pointer("/d/postquery/PrimaryQueryResult/RelevantResults/Table/Rows")
+            .or_else(|| v.pointer("/d/query/PrimaryQueryResult/RelevantResults/Table/Rows"))
             .cloned()
             .unwrap_or(v))
     }
@@ -74,8 +143,25 @@ impl SharePointClient {
             ("inumberofquerysuggestions", "5".to_string()),
         ];
         let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.get_with_query("/search/suggest", &pairs).await
+    }
+
+    /// Retrieve query suggestions (zero-prefix completions and popular queries).
+    pub async fn get_query_suggestions(&self, query: &str, count: u32) -> SpResult<Value> {
+        let params = [
+            ("querytext", format!("'{}'", query.replace('\'', "''"))),
+            ("inumberofquerysuggestions", count.to_string()),
+            ("fprequerysuggestions", "true".to_string()),
+            ("fhithighlighting", "false".to_string()),
+        ];
+        let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let v = self.get_with_query("/search/suggest", &pairs).await?;
-        Ok(v)
+        // Extract the Queries suggestions array from the verbose response
+        let suggestions = v
+            .pointer("/d/suggest/Queries/results")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        Ok(suggestions)
     }
 }
 

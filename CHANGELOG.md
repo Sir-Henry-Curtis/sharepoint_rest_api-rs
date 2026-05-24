@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.6.0] — Search, Metadata, and Knowledge Features
+
+### Added
+
+- **Search POST query** (`search_post`): POST-based `/_api/search/postquery` that handles large queries with many select properties or refinement filters without hitting URL length limits. Accepts the same `SearchQuery` parameters as the existing GET-based `search`.
+- **Search result normalization** (`normalize_search_rows`): public helper that flattens SharePoint's verbose `Rows[].Cells[{Key,Value}]` structure into plain `{Title: "...", Path: "..."}` maps. Applied to `sp_search`, `sp_search_post`, and `sp_search_people` — agents no longer need to navigate the Cells wrapper.
+- **Query suggestions** (`get_query_suggestions`): retrieve pre-query suggestions and popular completions via `/_api/search/suggest` with `fprequerysuggestions=true`.
+- **Term store reads** (`get_term_store_groups`, `get_term_sets`, `get_terms`): browse the Managed Metadata term hierarchy via the v2.1 REST API. **Requires SharePoint 2019+ or SharePoint Online.**
+- **Term write** (`create_term`, `delete_term`): add or remove terms in a term set via the v2.1 API.
+- **User profiles** (`get_my_profile`, `get_user_profile`): retrieve all People Manager profile properties for the current user or a named user via `SP.UserProfiles.PeopleManager`.
+- **Document knowledge card** (`get_document_card`): composite helper that assembles item metadata (with File/Author/Editor expansion), effective permissions, version count, and 5 most recent versions in a single call. Partial failures surface as error fields rather than failing the whole request.
+- **10 new MCP tools**: `sp_search_post`, `sp_get_query_suggestions`, `sp_get_term_store_groups`, `sp_get_term_sets`, `sp_get_terms`, `sp_create_term`, `sp_delete_term`, `sp_get_my_profile`, `sp_get_user_profile`, `sp_get_document_card`.
+- 1 new test: `get_my_profile_returns_d`.
+
+### Changed
+
+- `sp_search` and `sp_search_people` now return normalized flat objects instead of the raw verbose `Cells` structure.
+- Total MCP tool count: 138 → 148.
+- Version bumped to 1.6.0.
+
+---
+
 ## [1.5.0] — Change Tracking, Events, and Automation Hooks
 
 ### Added

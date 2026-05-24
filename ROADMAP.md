@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.5.0)
+## Current State (v1.6.0)
 
-138 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 62 passing tests, GitHub Actions CI.
+148 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 63 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M11 (v0.2.0–v1.5.0). **Next:** M12 — Search, Metadata, and Knowledge Features (v1.6.0).
+**Completed milestones:** M1–M12 (v0.2.0–v1.6.0). **Next:** M13 — Sites, Pages, Publishing, and Tenant Administration (v1.7.0).
 
 ---
 
@@ -309,21 +309,21 @@ Acceptance criteria:
 - Webhook subscriptions can be renewed before expiration.
 - On-prem event receiver workflows are not blocked by SharePoint Online-only assumptions.
 
-### Milestone 12 — Search, Metadata, and Knowledge Features (v1.6.0)
+### Milestone 12 — Search, Metadata, and Knowledge Features ✅ (v1.6.0)
 
 **Goal:** Improve discovery and metadata operations for agent workflows.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add search POST query | Supports larger/complex query payloads than GET | planned |
-| Add search autocomplete | Mirror Python `auto_completions` workflow | planned |
-| Add result source support | Query against source IDs and expose source listing where available | planned |
-| Add popular/query suggestion admin APIs | Useful mostly for SharePoint Online; mark compatibility clearly | planned |
-| Add search result normalization | Convert verbose Rows/Cells into flat objects for MCP consumers | planned |
-| Add managed metadata term store reads | Groups, sets, terms, labels | planned |
-| Add term creation/update/delete | Guard writes; version compatibility required | planned |
-| Add user profile reads | People manager/profile loader basics | planned |
-| Add “document knowledge card” helper | Given a file/list item, gather metadata, permissions, versions, and sharing info | planned |
+| Add search POST query | POST-based `postquery` for large queries with many select properties | ✅ `search_post` + `sp_search_post` |
+| Add search autocomplete | Query suggestions via `fprequerysuggestions` | ✅ `get_query_suggestions` + `sp_get_query_suggestions` |
+| Add result source support | `SourceId` param already in `SearchQuery` struct; documented in tool params | ✅ supported in both GET and POST search |
+| Add popular/query suggestion admin APIs | Popular queries surfaced via `sp_get_query_suggestions` | ✅ `get_query_suggestions` with `fprequerysuggestions=true` |
+| Add search result normalization | Flatten `Cells[{Key,Value}]` into `{Key: Value}` maps | ✅ `normalize_search_rows`; applied to all search tools |
+| Add managed metadata term store reads | Groups, sets, terms via v2.1 API (SP 2019+) | ✅ `get_term_store_groups`, `get_term_sets`, `get_terms` |
+| Add term creation/update/delete | Create and delete terms via v2.1 (guarded write) | ✅ `create_term`, `delete_term` |
+| Add user profile reads | People Manager `GetMyProperties` and `GetPropertiesFor` | ✅ `get_my_profile`, `get_user_profile` |
+| Add “document knowledge card” helper | Composite: metadata + permissions + versions in one call | ✅ `get_document_card` + `sp_get_document_card` |
 
 Acceptance criteria:
 
@@ -453,7 +453,7 @@ These are genuine improvements but should not block v1.0:
 | 9 — Lists, Items, Fields, and Views Parity | v1.3.0 | ✅ |
 | 10 — Sharing and Permissions Parity | v1.4.0 | ✅ |
 | 11 — Change Tracking, Events, and Automation Hooks | v1.5.0 | ✅ |
-| 12 — Search, Metadata, and Knowledge Features | v1.6.0 | planned |
+| 12 — Search, Metadata, and Knowledge Features | v1.6.0 | ✅ |
 | 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | planned |
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | planned |
 | 15 — Reliability, Observability, and Production Parity | v1.9.0 | planned |

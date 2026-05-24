@@ -2,6 +2,8 @@ pub mod alerts;
 pub mod changes;
 pub mod events;
 pub mod files;
+pub mod profiles;
+pub mod taxonomy;
 pub mod items;
 pub mod lists;
 pub mod permissions;
