@@ -1,0 +1,53 @@
+[package]
+name = "sharepoint-mcp"
+version = "1.4.0"
+edition = "2021"
+description = "SharePoint On-Premises REST API client library and MCP server"
+
+[lib]
+name = "sharepoint_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sharepoint-mcp"
+path = "src/main.rs"
+required-features = ["mcp"]
+
+[features]
+# `mcp` enables the MCP server layer (rmcp, schemars, anyhow, tracing-subscriber).
+# Disable it to use the library as a plain async HTTP client without MCP overhead.
+default = ["mcp"]
+mcp = ["dep:rmcp", "dep:schemars", "dep:anyhow", "dep:tracing-subscriber"]
+# `http` adds the HTTP/SSE transport for LiteLLM and other MCP hosts that prefer HTTP.
+# Implies `mcp`.
+http = ["mcp", "rmcp/transport-streamable-http-server", "dep:axum", "dep:tower", "dep:tower-http"]
+
+[dependencies]
+# Core — always required
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "multipart", "cookies", "gzip", "rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+url = "2"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+bytes = "1"
+tokio-util = { version = "0.7", features = ["io"] }
+
+# MCP layer — optional (feature = "mcp")
+rmcp = { version = "1", features = ["server", "transport-io", "schemars"], optional = true }
+schemars = { version = "1.0", optional = true }
+anyhow = { version = "1", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
+
+# HTTP/SSE transport — optional (feature = "http")
+axum = { version = "0.7", optional = true }
+tower = { version = "0.4", optional = true }
+tower-http = { version = "0.5", features = ["cors"], optional = true }
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio-test = "0.4"
+assert-json-diff = "2"

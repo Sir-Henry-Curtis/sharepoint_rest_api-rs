@@ -1,0 +1,1890 @@
+use std::sync::Arc;
+
+use anyhow::Result;
+use base64::{engine::general_purpose, Engine};
+use rmcp::{
+    ServerHandler,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo},
+    schemars, tool, tool_handler, tool_router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::client::{items::{CamlQuery, ItemQuery}, search::SearchQuery, SharePointClient};
+use crate::config::Config;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn ok(v: Value) -> CallToolResult {
+    let text = serde_json::to_string_pretty(&v)
+        .unwrap_or_else(|e| format!("{{\"error\": \"{}\"}}", e));
+    CallToolResult::success(vec![Content::text(text)])
+}
+
+fn ok_vec(v: Vec<Value>) -> CallToolResult {
+    ok(Value::Array(v))
+}
+
+fn ok_guided(v: Value, next_steps: &str, summary: &str) -> CallToolResult {
+    let json_text = serde_json::to_string_pretty(&v)
+        .unwrap_or_else(|e| format!("{{\"error\": \"{}\"}}", e));
+    let text = format!(
+        "{}\n\n## Next Steps\n{}\n\n## Summary Directive\n{}",
+        json_text, next_steps, summary
+    );
+    CallToolResult::success(vec![Content::text(text)])
+}
+
+fn ok_vec_guided(v: Vec<Value>, next_steps: &str, summary: &str) -> CallToolResult {
+    ok_guided(Value::Array(v), next_steps, summary)
+}
+
+fn sp_err(e: impl std::fmt::Display) -> CallToolResult {
+    CallToolResult::error(vec![Content::text(format!("Error: {}", e))])
+}
+
+macro_rules! try_sp {
+    ($expr:expr) => {
+        match $expr {
+            Ok(v) => v,
+            Err(e) => return sp_err(e),
+        }
+    };
+}
+
+macro_rules! guard_write {
+    ($self:expr) => {
+        if $self.read_only {
+            return sp_err(
+                "Operation not permitted: server is in read-only mode. \
+                 Set SHAREPOINT_READ_ONLY=false (or unset it) to enable write operations.",
+            );
+        }
+    };
+}
+
+// ── Server ────────────────────────────────────────────────────────────────────
+
+#[derive(Clone)]
+pub struct SharePointServer {
+    client: Arc<SharePointClient>,
+    tool_router: ToolRouter<Self>,
+    read_only: bool,
+}
+
+impl SharePointServer {
+    pub async fn new(config: Config) -> Result<Self> {
+        let read_only = config.read_only;
+        let client =
+            SharePointClient::new(config).map_err(|e| anyhow::anyhow!("{}", e))?;
+        Ok(Self {
+            client: Arc::new(client),
+            tool_router: Self::tool_router(),
+            read_only,
+        })
+    }
+}
+
+// ── Parameter structs ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SiteUrlParam {
+    #[schemars(description = "Optional sub-site URL. Omit to use the configured default site.")]
+    pub site_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateWebParams {
+    #[schemars(description = "Title of the new web")]
+    pub title: String,
+    #[schemars(description = "URL segment for the new web (no spaces)")]
+    pub url: String,
+    #[schemars(description = "Description of the new web")]
+    pub description: Option<String>,
+    #[schemars(description = "SharePoint web template, e.g. 'STS#0' for Team Site")]
+    pub template: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateWebParams {
+    #[schemars(description = "New title for the web")]
+    pub title: Option<String>,
+    #[schemars(description = "New description for the web")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListTitleParam {
+    #[schemars(description = "Exact title of the SharePoint list or library")]
+    pub list_title: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListIdParam {
+    #[schemars(description = "GUID of the SharePoint list, e.g. 'a1b2c3d4-...'")]
+    pub list_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AbsoluteUrlParam {
+    #[schemars(description = "Absolute URL of the file, e.g. the Path property returned by sp_search")]
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateListParams {
+    #[schemars(description = "Title of the new list")]
+    pub title: String,
+    #[schemars(description = "Description of the new list")]
+    pub description: Option<String>,
+    #[schemars(description = "List template ID: 100=Generic, 101=Document Library, 106=Events, 107=Tasks, 109=Picture Library")]
+    pub template: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateListParams {
+    #[schemars(description = "Title of the list to update")]
+    pub list_title: String,
+    #[schemars(description = "JSON object of list properties to update, e.g. {\"Title\":\"New Name\"}")]
+    pub updates: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetItemsParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "OData $filter expression, e.g. \"Status eq 'Active'\"")]
+    pub filter: Option<String>,
+    #[schemars(description = "Comma-separated fields to return, e.g. \"Title,ID,Author\"")]
+    pub select: Option<String>,
+    #[schemars(description = "Fields to expand, e.g. \"Author,Editor\"")]
+    pub expand: Option<String>,
+    #[schemars(description = "OData $orderby expression, e.g. \"Created desc\"")]
+    pub orderby: Option<String>,
+    #[schemars(description = "Maximum number of items to return (default 100)")]
+    pub top: Option<u32>,
+    #[schemars(description = "Number of items to skip for pagination")]
+    pub skip: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemByIdParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateItemParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "JSON object of field values, e.g. {\"Title\":\"My Item\",\"Status\":\"Active\"}")]
+    pub fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateItemParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+    #[schemars(description = "JSON object of fields to update")]
+    pub fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddFieldParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Field definition JSON. Must include __metadata.type, e.g. {\"__metadata\":{\"type\":\"SP.Field\"},\"Title\":\"MyField\",\"FieldTypeKind\":2}")]
+    pub field_def: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FieldNameParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Internal or display name of the field")]
+    pub field_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateFieldParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Internal or display name of the field")]
+    pub field_name: String,
+    #[schemars(description = "JSON object of field properties to update")]
+    pub updates: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ServerRelativeUrlParam {
+    #[schemars(description = "Server-relative URL, e.g. '/sites/mysite/Shared Documents/folder'")]
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UploadFileParams {
+    #[schemars(description = "Server-relative URL of the destination folder")]
+    pub folder_url: String,
+    #[schemars(description = "File name including extension")]
+    pub file_name: String,
+    #[schemars(description = "Base64-encoded file content")]
+    pub content_base64: String,
+    #[schemars(description = "Whether to overwrite an existing file (default true)")]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MoveFileParams {
+    #[schemars(description = "Source server-relative URL")]
+    pub source_url: String,
+    #[schemars(description = "Destination server-relative URL (full path including file name)")]
+    pub dest_url: String,
+    #[schemars(description = "Whether to overwrite the destination if it exists (default false)")]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CheckInParams {
+    #[schemars(description = "Server-relative URL of the file")]
+    pub url: String,
+    #[schemars(description = "Check-in comment")]
+    pub comment: Option<String>,
+    #[schemars(description = "Check-in type: 0=Minor, 1=Major, 2=Overwrite (default 1)")]
+    pub checkin_type: Option<u8>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FileCommentParams {
+    #[schemars(description = "Server-relative URL of the file, e.g. '/sites/mysite/Shared Documents/report.docx'")]
+    pub url: String,
+    #[schemars(description = "Optional comment for the publish/approve/deny operation")]
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChunkedUploadParams {
+    #[schemars(description = "Server-relative URL of the destination folder")]
+    pub folder_url: String,
+    #[schemars(description = "File name including extension")]
+    pub file_name: String,
+    #[schemars(description = "Base64-encoded file content")]
+    pub content_base64: String,
+    #[schemars(description = "Whether to overwrite an existing file (default true)")]
+    pub overwrite: Option<bool>,
+    #[schemars(description = "Chunk size in bytes (default 10485760 = 10 MiB). Files smaller than this use a single-request upload.")]
+    pub chunk_size: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct WopiFrameParams {
+    #[schemars(description = "Server-relative URL of the file to open")]
+    pub url: String,
+    #[schemars(description = "WOPI action: 'view' (default), 'edit', or 'mobileview'")]
+    pub action: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CamlQueryParams {
+    #[schemars(description = "Title of the list to query")]
+    pub list_title: String,
+    #[schemars(description = "CAML <View> XML, e.g. \"<View Scope='RecursiveAll'><Query><Where><Eq><FieldRef Name='Status'/><Value Type='Text'>Active</Value></Eq></Where></Query><RowLimit>100</RowLimit></View>\"")]
+    pub view_xml: String,
+    #[schemars(description = "Optional server-relative folder URL to restrict the query to a specific subfolder")]
+    pub folder_url: Option<String>,
+    #[schemars(description = "Return dates in UTC (default false)")]
+    pub dates_in_utc: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemVersionParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub id: u64,
+    #[schemars(description = "Version ID (integer from sp_get_item_versions)")]
+    pub version_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenderListDataParams {
+    #[schemars(description = "Title of the list or library")]
+    pub list_title: String,
+    #[schemars(description = "Full <View> XML including <Query> and <RowLimit>, e.g. \"<View><Query><OrderBy><FieldRef Name='Modified' Ascending='FALSE'/></OrderBy></Query><RowLimit>50</RowLimit></View>\"")]
+    pub view_xml: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateFieldFromXmlParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "CAML <Field> schema XML, e.g. \"<Field Type='Note' DisplayName='Description' Name='Description' StaticName='Description'/>\"")]
+    pub schema_xml: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListContentTypeFieldLinkParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Content type ID string, e.g. '0x0101'")]
+    pub ct_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddFieldLinkParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Content type ID string, e.g. '0x0101'")]
+    pub ct_id: String,
+    #[schemars(description = "Internal name of the field to add")]
+    pub field_internal_name: String,
+    #[schemars(description = "Whether the field is required in this content type (default false)")]
+    pub required: Option<bool>,
+    #[schemars(description = "Whether to hide the field (default false)")]
+    pub hidden: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteFieldLinkParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Content type ID string, e.g. '0x0101'")]
+    pub ct_id: String,
+    #[schemars(description = "GUID of the field link to remove")]
+    pub field_link_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddSubscriptionParams {
+    #[schemars(description = "List GUID (use sp_get_list to find the Id field)")]
+    pub list_id: String,
+    #[schemars(description = "HTTPS URL that will receive webhook notifications")]
+    pub notification_url: String,
+    #[schemars(description = "Expiration datetime in ISO 8601 format, e.g. '2026-11-01T00:00:00Z'. Max 180 days from now for SharePoint Online.")]
+    pub expiration_datetime: String,
+    #[schemars(description = "Optional opaque string returned with each notification to identify the subscription")]
+    pub client_state: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateSubscriptionParams {
+    #[schemars(description = "List GUID")]
+    pub list_id: String,
+    #[schemars(description = "Subscription GUID (from sp_get_list_subscriptions)")]
+    pub subscription_id: String,
+    #[schemars(description = "New expiration datetime in ISO 8601 format")]
+    pub expiration_datetime: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SubscriptionIdParams {
+    #[schemars(description = "List GUID")]
+    pub list_id: String,
+    #[schemars(description = "Subscription GUID")]
+    pub subscription_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemAttachmentUploadParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Attachment file name")]
+    pub file_name: String,
+    #[schemars(description = "Base64-encoded attachment content")]
+    pub content_base64: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemAttachmentDeleteParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Attachment file name")]
+    pub file_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UserIdParam {
+    #[schemars(description = "Integer user ID")]
+    pub id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UserLoginParam {
+    #[schemars(description = "User login name, e.g. 'DOMAIN\\\\username' or 'i:0#.w|domain\\\\user'")]
+    pub login_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GroupIdParam {
+    #[schemars(description = "Integer group ID")]
+    pub id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GroupNameParam {
+    #[schemars(description = "Group display name")]
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GroupMemberParams {
+    #[schemars(description = "Integer group ID")]
+    pub group_id: u64,
+    #[schemars(description = "User login name")]
+    pub login_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateGroupParams {
+    #[schemars(description = "Group title")]
+    pub title: String,
+    #[schemars(description = "Group description")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchParams {
+    #[schemars(description = "KQL query string, e.g. 'ContentType:Document AND Title:report*'")]
+    pub query: String,
+    #[schemars(description = "Comma-separated managed properties to return")]
+    pub select_properties: Option<String>,
+    #[schemars(description = "Starting result row for pagination (default 0)")]
+    pub start_row: Option<u32>,
+    #[schemars(description = "Maximum results to return (default 10, max 500)")]
+    pub row_limit: Option<u32>,
+    #[schemars(description = "Sort expression, e.g. 'LastModifiedTime:descending'")]
+    pub sort_list: Option<String>,
+    #[schemars(description = "Refiners to include in results")]
+    pub refiners: Option<String>,
+    #[schemars(description = "Refinement filters to apply")]
+    pub refinement_filters: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PeopleSearchParams {
+    #[schemars(description = "Name, email, or other people search query")]
+    pub query: String,
+    #[schemars(description = "Maximum results to return (default 10)")]
+    pub row_limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestParam {
+    #[schemars(description = "Partial query string for autocomplete suggestions")]
+    pub query: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PermissionParams {
+    #[schemars(description = "Principal ID (user or group integer ID)")]
+    pub principal_id: u64,
+    #[schemars(description = "Role definition ID (from sp_get_role_definitions)")]
+    pub role_def_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListPermissionParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Principal ID (user or group integer ID)")]
+    pub principal_id: u64,
+    #[schemars(description = "Role definition ID (from sp_get_role_definitions)")]
+    pub role_def_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InheritanceParams {
+    #[schemars(description = "Copy existing role assignments to the broken inheritance")]
+    pub copy_assignments: Option<bool>,
+    #[schemars(description = "Clear role assignments on sub-scopes")]
+    pub clear_subscopes: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListInheritanceParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Copy existing role assignments")]
+    pub copy_assignments: Option<bool>,
+    #[schemars(description = "Clear role assignments on sub-scopes")]
+    pub clear_subscopes: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ViewParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "View title")]
+    pub view_title: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateViewParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Title for the new view")]
+    pub view_title: String,
+    #[schemars(description = "Comma-separated field internal names to include")]
+    pub fields: Option<String>,
+    #[schemars(description = "CAML query string for the view")]
+    pub query: Option<String>,
+    #[schemars(description = "Rows per page (default 30)")]
+    pub row_limit: Option<u32>,
+    #[schemars(description = "Whether this is a personal view (default false)")]
+    pub personal_view: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateViewParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Title of the view to update")]
+    pub view_title: String,
+    #[schemars(description = "JSON object of view properties to update")]
+    pub updates: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ContentTypeIdParam {
+    #[schemars(description = "Content type ID string, e.g. '0x0101'")]
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ContentTypeDefParam {
+    #[schemars(description = "Full SP.ContentType JSON definition")]
+    pub definition: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FileVersionParams {
+    #[schemars(description = "Server-relative URL of the file")]
+    pub url: String,
+    #[schemars(description = "Version ID integer")]
+    pub version_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RawGetParam {
+    #[schemars(description = "API path relative to /_api, e.g. '/web/features'")]
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RawPostParam {
+    #[schemars(description = "API path relative to /_api")]
+    pub path: String,
+    #[schemars(description = "JSON body to send")]
+    pub body: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateRoleDefinitionParams {
+    #[schemars(description = "Display name for the new role definition")]
+    pub name: String,
+    #[schemars(description = "Description of what this role allows")]
+    pub description: String,
+    #[schemars(description = "64-bit permissions mask. High 32 bits shifted left; use 0 for no permissions. Common: 138612833 = Read, 1011028719 = Contribute.")]
+    pub permissions_mask: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateRoleDefinitionParams {
+    #[schemars(description = "Integer ID of the role definition to update (from sp_get_role_definitions)")]
+    pub id: u64,
+    #[schemars(description = "New display name (optional)")]
+    pub name: Option<String>,
+    #[schemars(description = "New description (optional)")]
+    pub description: Option<String>,
+    #[schemars(description = "New 64-bit permissions mask (optional)")]
+    pub permissions_mask: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoleDefinitionIdParam {
+    #[schemars(description = "Integer ID of the role definition")]
+    pub id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UserEffectivePermissionsParams {
+    #[schemars(description = "User login name, e.g. 'DOMAIN\\\\username' or 'i:0#.w|domain\\\\user'")]
+    pub login_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemPermissionsParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemBreakInheritanceParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Copy existing role assignments to the new unique scope (default true)")]
+    pub copy_assignments: Option<bool>,
+    #[schemars(description = "Clear subscope role assignments (default false)")]
+    pub clear_subscopes: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ItemRoleAssignmentParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Principal ID (user or group integer ID)")]
+    pub principal_id: u64,
+    #[schemars(description = "Role definition ID (from sp_get_role_definitions)")]
+    pub role_def_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetSharingInfoParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateSharingLinkParams {
+    #[schemars(description = "Title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID")]
+    pub item_id: u64,
+    #[schemars(description = "Link kind: 1=view, 2=edit, 5=anonymous view, 6=anonymous edit, 11=org view, 12=org edit")]
+    pub link_kind: u32,
+    #[schemars(description = "Optional expiration datetime in ISO 8601 format, e.g. '2026-12-31T23:59:59Z'")]
+    pub expiration: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ShareObjectParams {
+    #[schemars(description = "Absolute URL of the file, folder, or item to share")]
+    pub url: String,
+    #[schemars(description = "Login name(s) of the users/groups to share with (comma-separated)")]
+    pub login_names: String,
+    #[schemars(description = "Role value string, e.g. 'role:1073741826' for read or 'role:1073741827' for contribute")]
+    pub role_value: String,
+    #[schemars(description = "Send an email notification to the recipients (default false)")]
+    pub send_email: Option<bool>,
+    #[schemars(description = "Optional email body text")]
+    pub email_body: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UnshareObjectParams {
+    #[schemars(description = "Absolute URL of the object to stop sharing")]
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchPrincipalsParams {
+    #[schemars(description = "Name, email, or partial login to search for")]
+    pub query: String,
+    #[schemars(description = "Maximum number of suggestions to return (default 50)")]
+    pub max_suggestions: Option<u32>,
+}
+
+// ── MCP Tools ─────────────────────────────────────────────────────────────────
+
+#[tool_router(router = tool_router)]
+impl SharePointServer {
+    // ── Sites / Webs ──────────────────────────────────────────────────────────
+
+    #[tool(description = "Get information about the configured SharePoint web (site). Returns title, URL, description, server-relative URL, and other metadata.")]
+    async fn sp_get_web(&self, Parameters(p): Parameters<SiteUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_web(p.site_url.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "List all sub-webs (sub-sites) of the current SharePoint web.")]
+    async fn sp_get_webs(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_webs().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Create a new sub-web (sub-site) under the current web.")]
+    async fn sp_create_web(&self, Parameters(p): Parameters<CreateWebParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_web(
+                    &p.title,
+                    &p.url,
+                    p.description.as_deref().unwrap_or(""),
+                    p.template.as_deref().unwrap_or("STS#0"),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Update properties of the current SharePoint web, such as title or description.")]
+    async fn sp_update_web(&self, Parameters(p): Parameters<UpdateWebParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_web(p.title.as_deref(), p.description.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete the current SharePoint web. WARNING: This is permanent and deletes all content within the web.")]
+    async fn sp_delete_web(&self) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_web().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get site collection properties including URL, title, owner, storage quota, and audit settings.")]
+    async fn sp_get_site_properties(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_properties().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get regional settings for the web including locale, time zone, and calendar type.")]
+    async fn sp_get_regional_settings(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_regional_settings().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the navigation structure (top bar and quick launch links) of the web.")]
+    async fn sp_get_navigation(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_navigation().await);
+        ok(v)
+    }
+
+    // ── Lists ─────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all lists and document libraries in the SharePoint web.")]
+    async fn sp_get_lists(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_lists().await);
+        ok_vec_guided(v,
+            "- To query items in a list: call `sp_get_items` with the list `Title`\n\
+             - To inspect columns: call `sp_get_list_fields` with the list `Title`\n\
+             - To get a specific list by GUID: call `sp_get_list_by_id`",
+            "Present the user with: each list's title, base template type, and item count. \
+             Offer to explore items or columns for any specific list."
+        )
+    }
+
+    #[tool(description = "Get detailed information about a specific list or document library by its title.")]
+    async fn sp_get_list(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list(&p.list_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get detailed information about a specific list or document library by its GUID. Use when you have a list ID from another tool response rather than the title.")]
+    async fn sp_get_list_by_id(&self, Parameters(p): Parameters<ListIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_by_id(&p.list_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a new list or document library. Common template IDs: 100=Generic List, 101=Document Library, 106=Events, 107=Tasks, 109=Picture Library.")]
+    async fn sp_create_list(&self, Parameters(p): Parameters<CreateListParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_list(
+                    &p.title,
+                    p.description.as_deref().unwrap_or(""),
+                    p.template.unwrap_or(100),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Update properties of an existing list, such as title, description, or content type settings.")]
+    async fn sp_update_list(&self, Parameters(p): Parameters<UpdateListParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_list(&p.list_title, &p.updates).await);
+        ok(v)
+    }
+
+    #[tool(description = "Permanently delete a list and all its items. This cannot be undone.")]
+    async fn sp_delete_list(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_list(&p.list_title).await);
+        ok(v)
+    }
+
+    // ── Fields ────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all fields (columns) defined on a SharePoint list, including their type, internal name, and display name.")]
+    async fn sp_get_list_fields(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_fields(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get details of a specific field on a list by its display or internal name.")]
+    async fn sp_get_list_field(&self, Parameters(p): Parameters<FieldNameParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_field(&p.list_title, &p.field_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Add a new field (column) to a list. Provide the full SP.Field JSON definition including __metadata.type and FieldTypeKind. FieldTypeKind values: 2=Text, 3=Note, 4=DateTime, 6=Choice, 7=Lookup, 9=Boolean, 10=Number, 15=URL.")]
+    async fn sp_add_list_field(&self, Parameters(p): Parameters<AddFieldParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_list_field(&p.list_title, &p.field_def).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update properties of an existing list field, such as display name, description, or required status.")]
+    async fn sp_update_list_field(&self, Parameters(p): Parameters<UpdateFieldParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .update_list_field(&p.list_title, &p.field_name, &p.updates)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a field (column) from a list by its display or internal name.")]
+    async fn sp_delete_list_field(&self, Parameters(p): Parameters<FieldNameParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_list_field(&p.list_title, &p.field_name).await);
+        ok(v)
+    }
+
+    // ── Items ─────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Query items from a SharePoint list with optional OData filtering, field selection, ordering, and pagination. Returns an array of item objects.")]
+    async fn sp_get_items(&self, Parameters(p): Parameters<GetItemsParams>) -> CallToolResult {
+        let q = ItemQuery {
+            filter: p.filter.as_deref(),
+            select: p.select.as_deref(),
+            expand: p.expand.as_deref(),
+            orderby: p.orderby.as_deref(),
+            top: p.top.or(Some(100)),
+            skip: p.skip,
+        };
+        let v = try_sp!(self.client.get_items(&p.list_title, q).await);
+        ok_vec_guided(v,
+            "- To get attachments for an item: call `sp_get_item_attachments` with the list title and item `ID`\n\
+             - To view a single item in full detail: call `sp_get_item` with the list title and item `ID`\n\
+             - For more results: increase `top` or use `skip` to paginate",
+            "Present the user with: item count, the key field values for each item (title, status, dates), \
+             and each item's ID. Offer to retrieve attachments or full details for any specific item."
+        )
+    }
+
+    #[tool(description = "Get a single list item by its integer ID.")]
+    async fn sp_get_item(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item(&p.list_title, p.id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a new item in a SharePoint list. Provide field values as a JSON object. The __metadata.type is auto-detected from the list if not provided.")]
+    async fn sp_create_item(&self, Parameters(p): Parameters<CreateItemParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_item(&p.list_title, &p.fields).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update an existing list item by ID. Only the fields provided in the JSON object are updated; other fields remain unchanged.")]
+    async fn sp_update_item(&self, Parameters(p): Parameters<UpdateItemParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_item(&p.list_title, p.id, &p.fields).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a list item permanently by its integer ID.")]
+    async fn sp_delete_item(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_item(&p.list_title, p.id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get all attachment files for a specific list item.")]
+    async fn sp_get_item_attachments(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item_attachments(&p.list_title, p.id).await);
+        ok_vec_guided(v,
+            "- To read an attachment's content: call `sp_get_file_content` with the `ServerRelativeUrl` value",
+            "Present the user with: each attachment's file name and its full server-relative URL. \
+             Offer to read the content of any specific attachment."
+        )
+    }
+
+    #[tool(description = "Add a file attachment to a list item. Provide file content as base64-encoded string.")]
+    async fn sp_add_item_attachment(&self, Parameters(p): Parameters<ItemAttachmentUploadParams>) -> CallToolResult {
+        guard_write!(self);
+        let data = match general_purpose::STANDARD.decode(&p.content_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 content: {}", e)),
+        };
+        let v = try_sp!(
+            self.client
+                .add_item_attachment(&p.list_title, p.item_id, &p.file_name, data)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete an attachment from a list item by file name.")]
+    async fn sp_delete_item_attachment(&self, Parameters(p): Parameters<ItemAttachmentDeleteParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .delete_item_attachment(&p.list_title, p.item_id, &p.file_name)
+                .await
+        );
+        ok(v)
+    }
+
+    // ── Folders ───────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get metadata about a folder by its server-relative URL. Includes item count, creation time, and last modified time.")]
+    async fn sp_get_folder(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_folder(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "List all files directly inside a folder specified by server-relative URL.")]
+    async fn sp_get_folder_files(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_folder_files(&p.url).await);
+        ok_vec_guided(v,
+            "- To read a file's content: call `sp_get_file_content` with the `ServerRelativeUrl` value\n\
+             - To get full file metadata: call `sp_get_file` with the `ServerRelativeUrl` value\n\
+             - To see version history: call `sp_get_file_versions` with the `ServerRelativeUrl` value",
+            "Present the user with: each file's name, size, last modified date, and full server-relative URL. \
+             Offer to read the content of any specific file."
+        )
+    }
+
+    #[tool(description = "List all sub-folders directly inside a folder specified by server-relative URL.")]
+    async fn sp_get_folder_subfolders(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_folder_subfolders(&p.url).await);
+        ok_vec_guided(v,
+            "- To list files inside a subfolder: call `sp_get_folder_files` with the `ServerRelativeUrl` value\n\
+             - To explore nested subfolders: call `sp_get_folder_subfolders` with the `ServerRelativeUrl` value",
+            "Present the user with: each subfolder's name and its full server-relative URL. \
+             Offer to explore any specific subfolder."
+        )
+    }
+
+    #[tool(description = "Create a new folder at the specified server-relative URL. Intermediate folders are not created automatically.")]
+    async fn sp_create_folder(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_folder(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a folder and all its contents permanently by server-relative URL.")]
+    async fn sp_delete_folder(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_folder(&p.url).await);
+        ok(v)
+    }
+
+    // ── Files ─────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get metadata for a file by its server-relative URL. Returns name, size, ETag, check-out status, and timestamps.")]
+    async fn sp_get_file(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_file(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Download the content of a file as base64-encoded binary content. Use for reading documents, images, or any file type.")]
+    async fn sp_get_file_content(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let b64 = try_sp!(self.client.get_file_content(&p.url).await);
+        ok(json!({ "content_base64": b64, "url": p.url }))
+    }
+
+    #[tool(description = "Download a file by its absolute URL (e.g. the Path field from sp_search results). Returns base64-encoded content. Use this when you have a full URL rather than a server-relative path.")]
+    async fn sp_download_file_by_url(&self, Parameters(p): Parameters<AbsoluteUrlParam>) -> CallToolResult {
+        let b64 = try_sp!(self.client.get_file_content_by_absolute_url(&p.url).await);
+        ok(json!({ "content_base64": b64, "url": p.url }))
+    }
+
+    #[tool(description = "Upload a file to a SharePoint folder. Provide content as a base64-encoded string. Returns file metadata on success.")]
+    async fn sp_upload_file(&self, Parameters(p): Parameters<UploadFileParams>) -> CallToolResult {
+        guard_write!(self);
+        let data = match general_purpose::STANDARD.decode(&p.content_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 content: {}", e)),
+        };
+        let v = try_sp!(
+            self.client
+                .upload_file(&p.folder_url, &p.file_name, data, p.overwrite.unwrap_or(true))
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a file permanently by its server-relative URL.")]
+    async fn sp_delete_file(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_file(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Move or rename a file by providing source and destination server-relative URLs.")]
+    async fn sp_move_file(&self, Parameters(p): Parameters<MoveFileParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .move_file(&p.source_url, &p.dest_url, p.overwrite.unwrap_or(false))
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Copy a file to a new location. Both source and destination are server-relative URLs.")]
+    async fn sp_copy_file(&self, Parameters(p): Parameters<MoveFileParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .copy_file(&p.source_url, &p.dest_url, p.overwrite.unwrap_or(false))
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Check out a file for exclusive editing. The file will be locked to the current user.")]
+    async fn sp_check_out_file(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.check_out_file(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Check in a file to publish changes. Specify check-in type: 0=Minor version, 1=Major version (default), 2=Overwrite current version.")]
+    async fn sp_check_in_file(&self, Parameters(p): Parameters<CheckInParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .check_in_file(
+                    &p.url,
+                    p.comment.as_deref().unwrap_or(""),
+                    p.checkin_type.unwrap_or(1),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Undo a file check-out, discarding any changes made during the checkout.")]
+    async fn sp_undo_checkout(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.undo_checkout(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the version history of a file, including version labels, comments, and modification dates.")]
+    async fn sp_get_file_versions(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_file_versions(&p.url).await);
+        ok_vec_guided(v,
+            "- To restore a version: call `sp_restore_file_version` with the file URL and the version `ID`\n\
+             - To delete a specific version: call `sp_delete_file_version` with the file URL and version `ID`",
+            "Present the user with: each version's label, creation date, size, and author. \
+             Offer to restore any specific version."
+        )
+    }
+
+    #[tool(description = "Restore a file to a specific previous version by version ID (integer from sp_get_file_versions).")]
+    async fn sp_restore_file_version(&self, Parameters(p): Parameters<FileVersionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.restore_file_version(&p.url, p.version_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a specific file version by version ID.")]
+    async fn sp_delete_file_version(&self, Parameters(p): Parameters<FileVersionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_file_version(&p.url, p.version_id).await);
+        ok(v)
+    }
+
+    // ── Users ─────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get information about the currently authenticated user, including login name, email, and display name.")]
+    async fn sp_get_current_user(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_current_user().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get all users who have been given access to the site collection.")]
+    async fn sp_get_site_users(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_users().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get user details by their integer ID.")]
+    async fn sp_get_user_by_id(&self, Parameters(p): Parameters<UserIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_user_by_id(p.id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get user details by their login name, e.g. 'DOMAIN\\\\username' or 'i:0#.w|domain\\\\user'.")]
+    async fn sp_get_user_by_login(&self, Parameters(p): Parameters<UserLoginParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_user_by_login(&p.login_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Ensure a user exists in the site user collection by login name. Returns the user object, adding them to the site if needed.")]
+    async fn sp_ensure_user(&self, Parameters(p): Parameters<UserLoginParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.ensure_user(&p.login_name).await);
+        ok(v)
+    }
+
+    // ── Groups ────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all SharePoint groups on the site.")]
+    async fn sp_get_site_groups(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_groups().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get a SharePoint group by its integer ID.")]
+    async fn sp_get_group_by_id(&self, Parameters(p): Parameters<GroupIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_group_by_id(p.id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get a SharePoint group by its display name.")]
+    async fn sp_get_group_by_name(&self, Parameters(p): Parameters<GroupNameParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_group_by_name(&p.name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get all members of a SharePoint group by group ID.")]
+    async fn sp_get_group_members(&self, Parameters(p): Parameters<GroupIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_group_members(p.id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Add a user to a SharePoint group by group ID and user login name.")]
+    async fn sp_add_user_to_group(&self, Parameters(p): Parameters<GroupMemberParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_user_to_group(p.group_id, &p.login_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Remove a user from a SharePoint group by group ID and user login name.")]
+    async fn sp_remove_user_from_group(&self, Parameters(p): Parameters<GroupMemberParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.remove_user_from_group(p.group_id, &p.login_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a new SharePoint group.")]
+    async fn sp_create_group(&self, Parameters(p): Parameters<CreateGroupParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_group(&p.title, p.description.as_deref().unwrap_or(""))
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a SharePoint group by its integer ID.")]
+    async fn sp_delete_group(&self, Parameters(p): Parameters<GroupIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_group(p.id).await);
+        ok(v)
+    }
+
+    // ── Search ────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Search SharePoint content using KQL (Keyword Query Language). Returns matched items with their managed properties. Supports filtering by content type, site, date ranges, and more.")]
+    async fn sp_search(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
+        let q = SearchQuery {
+            querytext: &p.query,
+            source_id: None,
+            select_properties: p.select_properties.as_deref(),
+            start_row: p.start_row,
+            row_limit: p.row_limit.or(Some(10)),
+            sort_list: p.sort_list.as_deref(),
+            refiners: p.refiners.as_deref(),
+            refinement_filters: p.refinement_filters.as_deref(),
+        };
+        let v = try_sp!(self.client.search(q).await);
+        ok_guided(v,
+            "- To read a file found in results: call `sp_download_file_by_url` with the `Path` value\n\
+             - To get server-relative file metadata: call `sp_get_file` using the path from `OriginalPath`\n\
+             - For more results: increase `row_limit` or use `start_row` to paginate",
+            "Present the user with: (1) total result count and what was searched for, \
+             (2) for each result: title, content type, last modified date, and full path URL, \
+             (3) an offer to read the content of any specific file."
+        )
+    }
+
+    #[tool(description = "Search for people in the SharePoint user profile store. Returns display name, job title, department, email, and phone.")]
+    async fn sp_search_people(&self, Parameters(p): Parameters<PeopleSearchParams>) -> CallToolResult {
+        let v = try_sp!(self.client.search_people(&p.query, p.row_limit.or(Some(10))).await);
+        ok_guided(v,
+            "- To get full user details or group membership: call `sp_get_user_by_login` with the `AccountName` value",
+            "Present the user with: each person's display name, job title, department, and email address."
+        )
+    }
+
+    #[tool(description = "Get search query suggestions for autocomplete based on a partial query string.")]
+    async fn sp_suggest(&self, Parameters(p): Parameters<SuggestParam>) -> CallToolResult {
+        let v = try_sp!(self.client.suggest(&p.query).await);
+        ok(v)
+    }
+
+    // ── Permissions ───────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all available role definitions (permission levels) for the site, such as Full Control, Contribute, Read.")]
+    async fn sp_get_role_definitions(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_role_definitions().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get all role assignments (who has what permission) on the current web.")]
+    async fn sp_get_role_assignments(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_role_assignments().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Break role inheritance on the web so it can have unique permissions. Optionally copy existing assignments.")]
+    async fn sp_break_web_inheritance(&self, Parameters(p): Parameters<InheritanceParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .break_role_inheritance(
+                    p.copy_assignments.unwrap_or(false),
+                    p.clear_subscopes.unwrap_or(true),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Reset the web to inherit permissions from its parent site.")]
+    async fn sp_reset_web_inheritance(&self) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.reset_role_inheritance().await);
+        ok(v)
+    }
+
+    #[tool(description = "Add a permission (role assignment) to the web for a principal (user or group). Use sp_get_role_definitions to find role_def_id.")]
+    async fn sp_add_web_permission(&self, Parameters(p): Parameters<PermissionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_role_assignment(p.principal_id, p.role_def_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Remove a permission (role assignment) from the web for a principal.")]
+    async fn sp_remove_web_permission(&self, Parameters(p): Parameters<PermissionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.remove_role_assignment(p.principal_id, p.role_def_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get all role assignments (permissions) for a specific list.")]
+    async fn sp_get_list_permissions(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_role_assignments(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Break role inheritance on a list so it can have permissions independent from the parent web.")]
+    async fn sp_break_list_inheritance(&self, Parameters(p): Parameters<ListInheritanceParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .break_list_inheritance(
+                    &p.list_title,
+                    p.copy_assignments.unwrap_or(false),
+                    p.clear_subscopes.unwrap_or(true),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Add a permission to a specific list for a principal (user or group).")]
+    async fn sp_add_list_permission(&self, Parameters(p): Parameters<ListPermissionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .add_list_role_assignment(&p.list_title, p.principal_id, p.role_def_id)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Remove a permission from a specific list for a principal.")]
+    async fn sp_remove_list_permission(&self, Parameters(p): Parameters<ListPermissionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .remove_list_role_assignment(&p.list_title, p.principal_id, p.role_def_id)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Reset a list's permissions to inherit from the parent web (removes unique permissions).")]
+    async fn sp_reset_list_inheritance(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.reset_list_role_inheritance(&p.list_title).await);
+        ok(v)
+    }
+
+    // ── Effective permissions ─────────────────────────────────────────────────
+
+    #[tool(description = "Get the effective base permissions of the current user on the site web. Returns High/Low bitmask values.")]
+    async fn sp_get_web_effective_permissions(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_web_effective_permissions().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the effective base permissions of a specific user on the site web. Provide the user's login name.")]
+    async fn sp_get_user_effective_permissions(&self, Parameters(p): Parameters<UserEffectivePermissionsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_user_effective_permissions(&p.login_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the effective base permissions of the current user on a specific list.")]
+    async fn sp_get_list_effective_permissions(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_effective_permissions(&p.list_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the effective base permissions of the current user on a specific list item.")]
+    async fn sp_get_item_effective_permissions(&self, Parameters(p): Parameters<ItemPermissionsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item_effective_permissions(&p.list_title, p.item_id).await);
+        ok(v)
+    }
+
+    // ── Role definition CRUD ──────────────────────────────────────────────────
+
+    #[tool(description = "Create a new role definition (permission level) on the site. Specify name, description, and a 64-bit permissions bitmask.")]
+    async fn sp_create_role_definition(&self, Parameters(p): Parameters<CreateRoleDefinitionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_role_definition(&p.name, &p.description, p.permissions_mask)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Update an existing role definition. You can change the name, description, and/or permissions bitmask.")]
+    async fn sp_update_role_definition(&self, Parameters(p): Parameters<UpdateRoleDefinitionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .update_role_definition(
+                    p.id,
+                    p.name.as_deref(),
+                    p.description.as_deref(),
+                    p.permissions_mask,
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a role definition (permission level) by its integer ID. This is permanent.")]
+    async fn sp_delete_role_definition(&self, Parameters(p): Parameters<RoleDefinitionIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_role_definition(p.id).await);
+        ok(v)
+    }
+
+    // ── Item-level permissions ────────────────────────────────────────────────
+
+    #[tool(description = "Get all role assignments (permissions) for a specific list item.")]
+    async fn sp_get_item_permissions(&self, Parameters(p): Parameters<ItemPermissionsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item_role_assignments(&p.list_title, p.item_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Break role inheritance on a list item so it can have unique permissions independent from the parent list.")]
+    async fn sp_break_item_inheritance(&self, Parameters(p): Parameters<ItemBreakInheritanceParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .break_item_role_inheritance(
+                    &p.list_title,
+                    p.item_id,
+                    p.copy_assignments.unwrap_or(true),
+                    p.clear_subscopes.unwrap_or(false),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Reset a list item's permissions to inherit from the parent list (removes unique permissions).")]
+    async fn sp_reset_item_inheritance(&self, Parameters(p): Parameters<ItemPermissionsParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.reset_item_role_inheritance(&p.list_title, p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Add a permission to a specific list item for a principal. The item must have unique permissions (use sp_break_item_inheritance first if needed).")]
+    async fn sp_add_item_permission(&self, Parameters(p): Parameters<ItemRoleAssignmentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .add_item_role_assignment(&p.list_title, p.item_id, p.principal_id, p.role_def_id)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Remove a permission from a specific list item for a principal.")]
+    async fn sp_remove_item_permission(&self, Parameters(p): Parameters<ItemRoleAssignmentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .remove_item_role_assignment(&p.list_title, p.item_id, p.principal_id, p.role_def_id)
+                .await
+        );
+        ok(v)
+    }
+
+    // ── Sharing ───────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get sharing information for a list item, including shared links, external users, and sharing status.")]
+    async fn sp_get_sharing_info(&self, Parameters(p): Parameters<GetSharingInfoParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_sharing_info(&p.list_title, p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a sharing link for a list item. Link kinds: 1=view, 2=edit, 5=anonymous view, 6=anonymous edit, 11=org view, 12=org edit.")]
+    async fn sp_create_sharing_link(&self, Parameters(p): Parameters<CreateSharingLinkParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .create_sharing_link(&p.list_title, p.item_id, p.link_kind, p.expiration.as_deref())
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Directly share a file, folder, or item with one or more users. Provide the absolute URL, login names (comma-separated), and a role value like 'role:1073741826' (read) or 'role:1073741827' (contribute).")]
+    async fn sp_share_object(&self, Parameters(p): Parameters<ShareObjectParams>) -> CallToolResult {
+        guard_write!(self);
+        let logins: Vec<&str> = p.login_names.split(',').map(str::trim).collect();
+        let v = try_sp!(
+            self.client
+                .share_object(
+                    &p.url,
+                    &logins,
+                    &p.role_value,
+                    p.send_email.unwrap_or(false),
+                    p.email_body.as_deref(),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Remove all sharing from a file or item (revokes all sharing links and direct shares). Provide the absolute URL of the object.")]
+    async fn sp_unshare_object(&self, Parameters(p): Parameters<UnshareObjectParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.unshare_object(&p.url).await);
+        ok(v)
+    }
+
+    // ── Principal search ──────────────────────────────────────────────────────
+
+    #[tool(description = "Search for users, groups, and distribution lists by name or email using the SharePoint People Picker. Returns principal entities with Key, DisplayText, EntityType, and other fields.")]
+    async fn sp_search_principals(&self, Parameters(p): Parameters<SearchPrincipalsParams>) -> CallToolResult {
+        let max = p.max_suggestions.unwrap_or(50);
+        let v = try_sp!(self.client.search_principals(&p.query, max).await);
+        ok_vec(v)
+    }
+
+    // ── Content Types ─────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all content types available in the current web.")]
+    async fn sp_get_content_types(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_content_types().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get a specific content type by its ID string, e.g. '0x0101' for Document.")]
+    async fn sp_get_content_type(&self, Parameters(p): Parameters<ContentTypeIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_content_type(&p.id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a new content type. Provide the full SP.ContentType JSON definition.")]
+    async fn sp_create_content_type(&self, Parameters(p): Parameters<ContentTypeDefParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_content_type(&p.definition).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a content type by its ID string.")]
+    async fn sp_delete_content_type(&self, Parameters(p): Parameters<ContentTypeIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_content_type(&p.id).await);
+        ok(v)
+    }
+
+    // ── Views ─────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get all views defined on a SharePoint list.")]
+    async fn sp_get_list_views(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_views(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get a specific list view by its title.")]
+    async fn sp_get_view(&self, Parameters(p): Parameters<ViewParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_view_by_title(&p.list_title, &p.view_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the default view of a list.")]
+    async fn sp_get_default_view(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_default_view(&p.list_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a new view on a list. Specify fields as a comma-separated list of internal field names.")]
+    async fn sp_create_view(&self, Parameters(p): Parameters<CreateViewParams>) -> CallToolResult {
+        guard_write!(self);
+        let fields: Vec<&str> = p
+            .fields
+            .as_deref()
+            .unwrap_or("Title")
+            .split(',')
+            .map(str::trim)
+            .collect();
+        let v = try_sp!(
+            self.client
+                .create_view(
+                    &p.list_title,
+                    &p.view_title,
+                    &fields,
+                    p.query.as_deref(),
+                    p.row_limit.or(Some(30)),
+                    p.personal_view.unwrap_or(false),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Update properties of an existing list view.")]
+    async fn sp_update_view(&self, Parameters(p): Parameters<UpdateViewParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .update_view(&p.list_title, &p.view_title, &p.updates)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a view from a list.")]
+    async fn sp_delete_view(&self, Parameters(p): Parameters<ViewParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_view(&p.list_title, &p.view_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the fields (columns) included in a specific list view.")]
+    async fn sp_get_view_fields(&self, Parameters(p): Parameters<ViewParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_view_fields(&p.list_title, &p.view_title).await);
+        ok_vec(v)
+    }
+
+    // ── CAML queries ─────────────────────────────────────────────────────────
+
+    #[tool(description = "Query list items using a CAML <View> XML expression. Supports recursive folder traversal (Scope='RecursiveAll'), joins, lookup fields, and complex filters not possible with OData. Prefer sp_get_items for simple queries.")]
+    async fn sp_get_items_by_caml(&self, Parameters(p): Parameters<CamlQueryParams>) -> CallToolResult {
+        let q = CamlQuery {
+            view_xml: &p.view_xml,
+            folder_url: p.folder_url.as_deref(),
+            dates_in_utc: p.dates_in_utc.unwrap_or(false),
+        };
+        let v = try_sp!(self.client.get_items_by_caml(&p.list_title, &q).await);
+        ok_vec_guided(v,
+            "- To read attachments: call `sp_get_item_attachments` with the item `ID`\n\
+             - To view version history: call `sp_get_item_versions` with list title and item `ID`",
+            "Present the user with: item count, then for each item its ID, Title, and other key fields returned."
+        )
+    }
+
+    // ── RenderListDataAsStream ─────────────────────────────────────────────────
+
+    #[tool(description = "Query a list using RenderListDataAsStream, which supports paging tokens, grouped views, and modern SharePoint rendering. The view_xml must be a complete <View> element including <Query> and <RowLimit>. Returns Row array, NextHref for paging, and row range metadata.")]
+    async fn sp_render_list_data(&self, Parameters(p): Parameters<RenderListDataParams>) -> CallToolResult {
+        let v = try_sp!(self.client.render_list_data_as_stream(&p.list_title, &p.view_xml).await);
+        ok(v)
+    }
+
+    // ── Item versions ─────────────────────────────────────────────────────────
+
+    #[tool(description = "Get the version history for a list item. Returns each version's field values, version label, creation date, and author. Requires versioning enabled on the list.")]
+    async fn sp_get_item_versions(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item_versions(&p.list_title, p.id).await);
+        ok_vec_guided(v,
+            "- To restore an item to a specific version: call `sp_restore_item_version` with list title, item ID, and version ID",
+            "Present the user with: each version's label, creation date, and the values of changed fields."
+        )
+    }
+
+    #[tool(description = "Restore a list item to a previous version by version ID (integer from sp_get_item_versions). Requires versioning enabled on the list.")]
+    async fn sp_restore_item_version(&self, Parameters(p): Parameters<ItemVersionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.restore_item_version(&p.list_title, p.id, p.version_id).await);
+        ok(v)
+    }
+
+    // ── Create field from XML ─────────────────────────────────────────────────
+
+    #[tool(description = "Create a list field from a raw CAML <Field> schema XML string. Use for advanced field types like Lookup, Managed Metadata, or Calculated fields. Example schema: \"<Field Type='Note' DisplayName='Description' Name='Description' StaticName='Description'/>\".")]
+    async fn sp_create_field_from_xml(&self, Parameters(p): Parameters<CreateFieldFromXmlParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_field_from_xml(&p.list_title, &p.schema_xml).await);
+        ok(v)
+    }
+
+    // ── List content types ────────────────────────────────────────────────────
+
+    #[tool(description = "Get all content types associated with a specific list or library. Returns content type IDs and names. Use the ID values for sp_get_list_ct_field_links and sp_add_list_ct_field_link.")]
+    async fn sp_get_list_content_types(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_content_types(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    // ── Content type field links ──────────────────────────────────────────────
+
+    #[tool(description = "Get all field links (field-to-content-type associations) for a content type on a specific list. Returns field internal names, required flag, and hidden flag.")]
+    async fn sp_get_list_ct_field_links(&self, Parameters(p): Parameters<ListContentTypeFieldLinkParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_content_type_field_links(&p.list_title, &p.ct_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Add a field to a list content type as a field link. The field must already exist on the list. Use sp_get_list_fields to find field internal names.")]
+    async fn sp_add_list_ct_field_link(&self, Parameters(p): Parameters<AddFieldLinkParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .add_list_content_type_field_link(
+                    &p.list_title,
+                    &p.ct_id,
+                    &p.field_internal_name,
+                    p.required.unwrap_or(false),
+                    p.hidden.unwrap_or(false),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Remove a field link from a list content type by field link GUID. Use sp_get_list_ct_field_links to find the field link ID.")]
+    async fn sp_delete_list_ct_field_link(&self, Parameters(p): Parameters<DeleteFieldLinkParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .delete_list_content_type_field_link(&p.list_title, &p.ct_id, &p.field_link_id)
+                .await
+        );
+        ok(v)
+    }
+
+    // ── List subscriptions (webhooks) ─────────────────────────────────────────
+
+    #[tool(description = "Get all webhook subscriptions registered on a list. Requires the list GUID (use sp_get_list and read the 'Id' field). Primarily supported on SharePoint Online and 2019+.")]
+    async fn sp_get_list_subscriptions(&self, Parameters(p): Parameters<ListIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_subscriptions(&p.list_id).await);
+        ok_vec_guided(v,
+            "- To renew a subscription before it expires: call `sp_update_list_subscription` with the subscription `id`\n\
+             - To remove a subscription: call `sp_delete_list_subscription`",
+            "Present the user with: each subscription's ID, notification URL, expiration date, and client state."
+        )
+    }
+
+    #[tool(description = "Register a webhook on a list. SharePoint will POST a notification to notification_url when list items change. Requires the list GUID. Max expiration is 180 days from now for SharePoint Online.")]
+    async fn sp_add_list_subscription(&self, Parameters(p): Parameters<AddSubscriptionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .add_list_subscription(
+                    &p.list_id,
+                    &p.notification_url,
+                    &p.expiration_datetime,
+                    p.client_state.as_deref(),
+                )
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Renew a webhook subscription by updating its expiration date. Use before the current expiration to avoid losing notifications.")]
+    async fn sp_update_list_subscription(&self, Parameters(p): Parameters<UpdateSubscriptionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .update_list_subscription(&p.list_id, &p.subscription_id, &p.expiration_datetime)
+                .await
+        );
+        ok(v)
+    }
+
+    #[tool(description = "Delete a webhook subscription. SharePoint will stop sending notifications to the registered URL.")]
+    async fn sp_delete_list_subscription(&self, Parameters(p): Parameters<SubscriptionIdParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(
+            self.client
+                .delete_list_subscription(&p.list_id, &p.subscription_id)
+                .await
+        );
+        ok(v)
+    }
+
+    // ── Recycle bin ───────────────────────────────────────────────────────────
+
+    #[tool(description = "Move a file to the SharePoint recycle bin instead of permanent deletion. Returns the recycle bin item GUID. Prefer this over sp_delete_file for reversible operations.")]
+    async fn sp_recycle_file(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.recycle_file(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Move a folder and all its contents to the recycle bin. Returns the recycle bin item GUID. Prefer this over sp_delete_folder for reversible operations.")]
+    async fn sp_recycle_folder(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.recycle_folder(&p.url).await);
+        ok(v)
+    }
+
+    #[tool(description = "Move a list item to the recycle bin instead of permanent deletion. Returns the recycle bin item GUID.")]
+    async fn sp_recycle_list_item(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.recycle_item(&p.list_title, p.id).await);
+        ok(v)
+    }
+
+    // ── Content approval ──────────────────────────────────────────────────────
+
+    #[tool(description = "Publish a file to make it visible to all users with read access. Requires versioning to be enabled on the library. Optionally include a comment.")]
+    async fn sp_publish_file(&self, Parameters(p): Parameters<FileCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.publish_file(&p.url, p.comment.as_deref().unwrap_or("")).await);
+        ok(v)
+    }
+
+    #[tool(description = "Unpublish a previously published file, returning it to draft state. Requires versioning enabled on the library.")]
+    async fn sp_unpublish_file(&self, Parameters(p): Parameters<FileCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.unpublish_file(&p.url, p.comment.as_deref().unwrap_or("")).await);
+        ok(v)
+    }
+
+    #[tool(description = "Approve a file that is pending content approval. Makes it visible to all readers. Requires content approval enabled on the library.")]
+    async fn sp_approve_file(&self, Parameters(p): Parameters<FileCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.approve_file(&p.url, p.comment.as_deref().unwrap_or("")).await);
+        ok(v)
+    }
+
+    #[tool(description = "Deny/reject a file from content approval, keeping it in pending state. Requires content approval enabled on the library.")]
+    async fn sp_deny_file(&self, Parameters(p): Parameters<FileCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.deny_file(&p.url, p.comment.as_deref().unwrap_or("")).await);
+        ok(v)
+    }
+
+    // ── Recursive listing ─────────────────────────────────────────────────────
+
+    #[tool(description = "Recursively list all files in a folder and every subfolder. Returns a flat list of file metadata including ServerRelativeUrl and Name for each file. Use this instead of manually calling sp_get_folder_subfolders + sp_get_folder_files in a loop.")]
+    async fn sp_get_folder_files_recursive(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_folder_files_recursive(&p.url).await);
+        ok_vec_guided(v,
+            "- To read a file's content: call `sp_get_file_content` with the `ServerRelativeUrl` value\n\
+             - To recycle a file: call `sp_recycle_file` with the `ServerRelativeUrl` value",
+            "Present the user with: total file count, then for each file its name, size, last modified date, \
+             and full server-relative URL. Group by folder path where possible."
+        )
+    }
+
+    // ── Chunked upload ────────────────────────────────────────────────────────
+
+    #[tool(description = "Upload a file of any size using automatic chunked upload. Files smaller than chunk_size (default 10 MiB) use a single request; larger files are split automatically. More reliable than sp_upload_file for files over 100 MB.")]
+    async fn sp_upload_file_chunked(&self, Parameters(p): Parameters<ChunkedUploadParams>) -> CallToolResult {
+        guard_write!(self);
+        let data = match general_purpose::STANDARD.decode(&p.content_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 content: {}", e)),
+        };
+        let v = try_sp!(
+            self.client
+                .upload_file_chunked(&p.folder_url, &p.file_name, data, p.overwrite.unwrap_or(true), p.chunk_size)
+                .await
+        );
+        ok(v)
+    }
+
+    // ── WOPI ──────────────────────────────────────────────────────────────────
+
+    #[tool(description = "Get the Office Online Server (WOPI) frame URL for viewing or editing a file in a browser. action can be 'view' (default), 'edit', or 'mobileview'. Returns a URL to open directly in a browser or embed in an iframe. Requires Office Online Server integration on the SharePoint farm.")]
+    async fn sp_get_wopi_frame_url(&self, Parameters(p): Parameters<WopiFrameParams>) -> CallToolResult {
+        let action = p.action.as_deref().unwrap_or("view");
+        let url = self.client.wopi_frame_url(&p.url, action);
+        ok(json!({ "wopi_frame_url": url, "action": action, "file_url": p.url }))
+    }
+
+    // ── Utility ───────────────────────────────────────────────────────────────
+
+    #[tool(description = "Fetch the current form digest value used for write operations. Useful for debugging authentication and connectivity.")]
+    async fn sp_get_digest(&self) -> CallToolResult {
+        let digest = try_sp!(self.client.request_digest().await);
+        ok(json!({ "digest": digest }))
+    }
+
+    #[tool(description = "Make a raw GET request to any SharePoint REST API endpoint path (relative to /_api). Useful for accessing endpoints not covered by other tools.")]
+    async fn sp_raw_get(&self, Parameters(p): Parameters<RawGetParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get(&p.path).await);
+        ok(v)
+    }
+
+    #[tool(description = "Make a raw POST request to any SharePoint REST API endpoint. Provide the path relative to /_api and a JSON body.")]
+    async fn sp_raw_post(&self, Parameters(p): Parameters<RawPostParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.post(&p.path, &p.body).await);
+        ok(v)
+    }
+}
+
+// ── ServerHandler ─────────────────────────────────────────────────────────────
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for SharePointServer {
+    fn get_info(&self) -> ServerInfo {
+        let instructions = if self.read_only {
+            "SharePoint On-Premises REST API MCP server — READ-ONLY MODE. \
+             All create, update, and delete operations are disabled. \
+             Only read and search tools are available. \
+             To enable writes, unset SHAREPOINT_READ_ONLY or set it to false. \
+             Server-relative URLs follow the pattern: /sites/mysite/LibraryName/folder/file.ext"
+        } else {
+            "SharePoint On-Premises REST API MCP server. \
+             Configure via SHAREPOINT_URL environment variable. \
+             For write operations, a request digest is automatically managed. \
+             Server-relative URLs follow the pattern: /sites/mysite/LibraryName/folder/file.ext"
+        };
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                "sharepoint-mcp",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(instructions)
+    }
+}

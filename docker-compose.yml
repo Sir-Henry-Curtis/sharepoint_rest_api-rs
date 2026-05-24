@@ -1,0 +1,51 @@
+version: "3.9"
+
+# Run the SharePoint MCP server alongside LiteLLM proxy.
+# Usage:
+#   cp .env.example .env     # then fill in your values
+#   docker compose up -d
+
+services:
+  sharepoint-mcp:
+    build: .
+    restart: unless-stopped
+    environment:
+      SHAREPOINT_URL: ${SHAREPOINT_URL}
+      SHAREPOINT_USERNAME: ${SHAREPOINT_USERNAME:-}
+      SHAREPOINT_PASSWORD: ${SHAREPOINT_PASSWORD:-}
+      SHAREPOINT_TOKEN: ${SHAREPOINT_TOKEN:-}
+      SHAREPOINT_COOKIE: ${SHAREPOINT_COOKIE:-}
+      SHAREPOINT_TLS_INSECURE: ${SHAREPOINT_TLS_INSECURE:-false}
+      SHAREPOINT_TIMEOUT_SECS: ${SHAREPOINT_TIMEOUT_SECS:-30}
+      MCP_TRANSPORT: http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8080
+      RUST_LOG: ${RUST_LOG:-warn}
+    ports:
+      - "8080:8080"
+    # Keep the MCP server on the internal network only if LiteLLM is co-located
+    networks:
+      - mcp_net
+    # On-premises SharePoint is often on a private network; add extra_hosts if needed:
+    # extra_hosts:
+    #   - "sharepoint.company.com:192.168.1.50"
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    restart: unless-stopped
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml:ro
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "4000:4000"
+    depends_on:
+      - sharepoint-mcp
+    networks:
+      - mcp_net
+
+networks:
+  mcp_net:
+    driver: bridge

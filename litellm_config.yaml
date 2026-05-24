@@ -1,0 +1,50 @@
+# LiteLLM Proxy Configuration for SharePoint MCP Server
+# Docs: https://docs.litellm.ai/docs/proxy/mcp
+#
+# Usage:
+#   litellm --config litellm_config.yaml
+#
+# The proxy will expose the SharePoint MCP tools to any connected LLM.
+
+model_list:
+  # Add your model(s) here — these run behind LiteLLM
+  - model_name: gpt-4o
+    litellm_params:
+      model: openai/gpt-4o
+      api_key: os.environ/OPENAI_API_KEY
+
+  # Example: route through a local Ollama instance
+  # - model_name: llama3
+  #   litellm_params:
+  #     model: ollama/llama3
+  #     api_base: http://localhost:11434
+
+mcp_servers:
+  # ── Option A: stdio (recommended for simple deployments) ────────────────────
+  # LiteLLM runs sharepoint-mcp as a child process over stdin/stdout.
+  # The binary must be in PATH or provide the absolute path.
+  sharepoint:
+    command: sharepoint-mcp          # or /usr/local/bin/sharepoint-mcp
+    env:
+      SHAREPOINT_URL: "http://sharepoint.company.com/sites/mysite"
+      # SHAREPOINT_USERNAME: "DOMAIN\\username"
+      # SHAREPOINT_PASSWORD: "password"
+      SHAREPOINT_TLS_INSECURE: "false"
+      RUST_LOG: "warn"
+
+  # ── Option B: HTTP/SSE (for containerised / always-on deployments) ──────────
+  # Build with:  cargo build --release --features http
+  # Run with:    MCP_TRANSPORT=http sharepoint-mcp
+  #
+  # sharepoint:
+  #   url: "http://sharepoint-mcp:8080/sse"
+
+litellm_settings:
+  # Forward tool calls from the LLM to MCP servers automatically
+  enable_mcp: true
+  # Optional: drop_params prevents errors when models don't support all params
+  drop_params: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY    # set in your environment
+  # store_model_in_db: true                    # enable if using a DB backend

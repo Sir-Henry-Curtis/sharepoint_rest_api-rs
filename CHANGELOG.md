@@ -1,0 +1,195 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+---
+
+## [1.4.0] — Sharing and Permissions Parity
+
+### Added
+
+- **Effective permissions** (`get_web_effective_permissions`, `get_user_effective_permissions`, `get_list_effective_permissions`, `get_item_effective_permissions`): read the current user's or any named user's effective base permissions on the web, a list, or a specific item. Returns `High`/`Low` bitmask values.
+- **Role definition CRUD** (`create_role_definition`, `update_role_definition`, `delete_role_definition`): create custom permission levels with a 64-bit permissions mask, patch existing definitions, or delete them.
+- **Reset list role inheritance** (`reset_list_role_inheritance`): restore a list's permissions to inherit from the parent web.
+- **Item-level permissions** (`get_item_role_assignments`, `break_item_role_inheritance`, `reset_item_role_inheritance`, `add_item_role_assignment`, `remove_item_role_assignment`): full unique-permissions lifecycle on individual list items.
+- **Principal search** (`search_principals`): search for users, groups, and distribution lists via the `ClientPeoplePickerWebServiceInterface`. Returns resolved `ClientPeoplePickerEntity` objects including `Key`, `DisplayText`, `EntityType`.
+- **Sharing information** (`get_sharing_info`): read sharing status, shared links, and external users for a list item via `GetSharingInformation`.
+- **Sharing links** (`create_sharing_link`): create anonymous (5/6), organisation (11/12), or standard (1/2) view/edit sharing links with optional expiration via the `ShareLink` endpoint.
+- **Direct sharing** (`share_object`): share a file, folder, or item directly with one or more users/groups via `SP.Web.ShareObject`, with optional email notification.
+- **Unshare** (`unshare_object`): revoke all sharing from an object via `SP.Web.UnshareObject`.
+- **18 new MCP tools**: `sp_get_web_effective_permissions`, `sp_get_user_effective_permissions`, `sp_get_list_effective_permissions`, `sp_get_item_effective_permissions`, `sp_create_role_definition`, `sp_update_role_definition`, `sp_delete_role_definition`, `sp_reset_list_inheritance`, `sp_get_item_permissions`, `sp_break_item_inheritance`, `sp_reset_item_inheritance`, `sp_add_item_permission`, `sp_remove_item_permission`, `sp_get_sharing_info`, `sp_create_sharing_link`, `sp_share_object`, `sp_unshare_object`, `sp_search_principals`.
+
+### Changed
+
+- Total MCP tool count: 108 → 126.
+- Version bumped to 1.4.0.
+
+---
+
+## [1.3.0] — Lists, Items, Fields, and Views Parity
+
+### Added
+
+- **CAML query** (`get_items_by_caml`, `CamlQuery` struct): POST-based list item query using `<View>` XML. Supports `Scope='RecursiveAll'`, joins, lookup fields, folder scoping, and `DatesInUtc`.
+- **`RenderListDataAsStream`** (`render_list_data_as_stream`): modern list view rendering with paging tokens (`NextHref`), grouped results, and taxonomy field support.
+- **Item version history** (`get_item_versions`, `restore_item_version`): inspect field values at each version, restore to a prior version. Requires versioning enabled on the list.
+- **Create field from XML** (`create_field_from_xml`): create a list field from raw CAML `<Field>` schema XML via `createFieldAsXml`. Supports Lookup, Managed Metadata, Calculated, and other advanced field types.
+- **List content types** (`get_list_content_types`): list all content types on a specific list or library.
+- **Content type field links** (`get_list_content_type_field_links`, `add_list_content_type_field_link`, `delete_list_content_type_field_link`): manage which fields are included in a list content type.
+- **List webhooks / subscriptions** (`get_list_subscriptions`, `add_list_subscription`, `update_list_subscription`, `delete_list_subscription`): full subscription CRUD. Webhooks use the list GUID (from `sp_get_list` `Id` field). Primarily supported on SharePoint Online and 2019+.
+- **12 new MCP tools**: `sp_get_items_by_caml`, `sp_render_list_data`, `sp_get_item_versions`, `sp_restore_item_version`, `sp_create_field_from_xml`, `sp_get_list_content_types`, `sp_get_list_ct_field_links`, `sp_add_list_ct_field_link`, `sp_delete_list_ct_field_link`, `sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_update_list_subscription`, `sp_delete_list_subscription`.
+- 2 new tests: `get_items_by_caml_returns_vec`, `get_item_versions_returns_vec`.
+
+### Changed
+
+- Total MCP tool count: 95 → 108.
+- Version bumped to 1.3.0.
+
+---
+
+## [1.2.0] — Large File and Binary Workflow Parity
+
+### Added
+
+- **Chunked upload** (`upload_file_chunked`, `start_upload_session`, `continue_upload_session`, `finish_upload_session`): files larger than the configurable chunk size (default 10 MiB) are uploaded via SharePoint's `startupload` / `continueupload` / `finishupload` session API. Files at or below the threshold use the existing single-request path.
+- **Recursive folder listing** (`get_folder_files_recursive`): BFS traversal of a folder tree; returns a flat list of all file metadata objects including `ServerRelativeUrl`.
+- **File recycle** (`recycle_file`, `recycle_folder`): move files and folders to the recycle bin instead of permanent deletion.
+- **Item recycle** (`recycle_item`): move a list item to the recycle bin.
+- **Content approval workflow** (`publish_file`, `unpublish_file`, `approve_file`, `deny_file`): full publish/unpublish and approve/deny lifecycle with optional comment parameter.
+- **WOPI frame URL helper** (`wopi_frame_url`): constructs the `_layouts/15/WopiFrame.aspx` URL for opening a file in Office Online Server.
+- **`UploadSession` struct** exported from `sharepoint_mcp::client::files`.
+- **10 new MCP tools**: `sp_recycle_file`, `sp_recycle_folder`, `sp_recycle_list_item`, `sp_publish_file`, `sp_unpublish_file`, `sp_approve_file`, `sp_deny_file`, `sp_get_folder_files_recursive`, `sp_upload_file_chunked`, `sp_get_wopi_frame_url`.
+- 4 new tests: `recycle_file_calls_recycle_endpoint`, `get_folder_files_recursive_traverses_subfolders`, `wopi_frame_url_view`, `new_guid_looks_like_uuid`.
+
+### Changed
+
+- Total MCP tool count: 85 → 95.
+- Version bumped to 1.2.0.
+
+---
+
+## [1.1.0] — Auth Parity
+
+### Added
+
+- **Azure AD client credentials flow** (`AuthMode::AzureAd`): tokens are fetched automatically via `POST /{tenant}/oauth2/v2.0/token` and cached until 60 seconds before expiry. Configured via `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_CLIENT_SECRET`.
+- **National cloud support**: override `SHAREPOINT_AUTHORITY` for GCC High/DoD (`https://login.microsoftonline.us`) or China (`https://login.chinacloudapi.cn`).
+- **Scope override**: `SHAREPOINT_SCOPE` overrides the default `{scheme}://{host}/.default` derived from `SHAREPOINT_URL`.
+- **`TokenProvider` trait** (`AuthMode::Custom`): pluggable async token callback — implement `get_token()` to integrate MSAL, device-code, certificate, or cached external tokens.
+- `apply_auth` is now `async`, enabling token resolution for Azure AD and custom providers without additional locks at the call sites.
+- `TokenProvider` re-exported from the library root (`use sharepoint_mcp::TokenProvider`).
+- 4 new config tests: `from_env_azure_ad_auth`, `from_env_azure_ad_with_authority_and_scope`, `from_env_azure_ad_missing_client_id_errors`, `from_env_bearer_takes_priority_over_azure_ad`.
+
+### Changed
+
+- Auth priority order updated: Bearer → Cookie → Basic → Azure AD → None.
+- `Config` rustdoc table extended with all Azure AD environment variables.
+- README Authentication section and Environment variables table updated with Azure AD entries and custom provider guidance.
+- Version bumped to 1.1.0.
+
+---
+
+## [1.0.0] — Release
+
+### Added
+
+- GitHub Actions CI pipeline (`.github/workflows/ci.yml`): tests on Linux and Windows, `cargo clippy -- -D warnings`, library-only build (`--no-default-features`), Docker image build and publish to `ghcr.io` on merge to `main`.
+- Semantic versioning policy documented in README.
+- `SHAREPOINT_MAX_RETRIES` added to README environment variable table.
+
+### Changed
+
+- README library example updated with `max_retries` field and correct `SearchQuery` field names.
+- Version bumped to 1.0.0.
+
+---
+
+## [0.6.0] — Documentation
+
+### Added
+
+- `CHANGELOG.md` tracking all releases from v0.1.0.
+- `examples/` directory with four runnable programs: `list_items`, `search_and_download`, `upload_file`, `manage_permissions`.
+- Inline rustdoc on all public types: `Config`, `AuthMode`, `SharePointClient`, `SpError`, `SpResult`, and key methods. Includes a compiled doctest.
+
+---
+
+## [0.5.0] — Resilience & Production Readiness
+
+### Added
+
+- **Retry with exponential backoff** on HTTP 429, 502, 503, 504, and network errors (connect/timeout). Configured via `SHAREPOINT_MAX_RETRIES` (default 3). Respects `Retry-After` response header on 429.
+- **Health check endpoint** — `GET /health` returns `200 OK` in HTTP transport mode, suitable for Kubernetes liveness/readiness probes.
+- **Per-request timeout** — `.timeout()` is now applied at the request level, enabling future per-call overrides without changing the client-wide setting.
+- **Structured request logging** — each HTTP request gets a monotonic `req_id`. Requests log at `DEBUG`, retries at `WARN`. Enable with `RUST_LOG=sharepoint_mcp=debug`.
+- New `Config` field `max_retries: u32` (env: `SHAREPOINT_MAX_RETRIES`, default `3`).
+
+---
+
+## [0.4.0] — Library Restructuring
+
+### Added
+
+- `[lib]` target (`sharepoint_mcp`) alongside the binary. The full HTTP client is now usable without MCP overhead.
+- `mcp` Cargo feature (default on) gates all MCP dependencies (rmcp, schemars, anyhow, tracing-subscriber). Disable with `default-features = false` for library-only use.
+- `http` feature implies `mcp` and adds the HTTP/SSE transport.
+- Binary now requires `--features mcp` (satisfied by default).
+
+### Changed
+
+- `Config::from_env()` now returns `SpResult` instead of `anyhow::Result`, removing the `anyhow` dependency from the core library.
+- Version bumped to 0.4.0.
+
+---
+
+## [0.3.0] — Test Suite & AI-Guided Responses
+
+### Added
+
+- 49 integration and unit tests using `wiremock` across all client modules (`client/mod`, `files`, `items`, `lists`, `search`, `sites`).
+- `ok_guided` / `ok_vec_guided` helpers append `## Next Steps` and `## Summary Directive` sections to collection-returning tool responses, guiding the model to take useful follow-up actions.
+- AI guidance applied to 8 tools: `sp_search`, `sp_search_people`, `sp_get_lists`, `sp_get_items`, `sp_get_item_attachments`, `sp_get_folder_files`, `sp_get_folder_subfolders`, `sp_get_file_versions`.
+
+### Fixed
+
+- `get_file_content`: path was `\$value` (backslash), corrected to `/$value`.
+- Digest cache invalidated on 403 in `check_status_json`.
+
+### Changed
+
+- Dev dependencies: `wiremock = "0.6"`, `tokio-test = "0.4"`, `assert-json-diff = "2"`.
+
+---
+
+## [0.2.0] — Code Hygiene & Read-Only Mode
+
+### Added
+
+- `SHAREPOINT_READ_ONLY=true` (or `=1`) blocks all write/delete/create operations at the MCP layer. Affects 38 tools. Server instructions update dynamically when active.
+- `sp_get_list_by_id` tool — exposes `get_list_by_id` which was previously dead code.
+- `sp_download_file_by_url` tool — downloads a file by absolute URL (e.g. `Path` from search results).
+- `guard_write!` macro applied to all mutating tools.
+- `read_only: bool` field added to `Config`.
+
+### Fixed
+
+- Removed unused `SpError::Config` variant (was never constructed).
+- `invalidate_digest()` called on 403 in `check_status_json` so the next write re-fetches the digest.
+- HTTP transport: replaced deprecated `SseServer` API with `StreamableHttpService` + `LocalSessionManager` (rmcp 1.7.0).
+
+### Changed
+
+- Version bumped to 0.2.0.
+
+---
+
+## [0.1.0] — Initial Release
+
+### Added
+
+- 83 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, search, views, content types, and webs.
+- Four authentication modes: Basic (NTLM/form), Bearer token, Cookie, Anonymous.
+- Dual transport: stdio (default) and HTTP/SSE (via `--features http`).
+- Request digest caching with 25-minute TTL.
+- Docker image with multi-stage build; `docker-compose.yml` for co-deployment with LiteLLM.
+- `SHAREPOINT_TLS_INSECURE` flag for self-signed certificates common in on-premises environments.
