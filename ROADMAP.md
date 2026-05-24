@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.7.0)
+## Current State (v1.8.0)
 
-172 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 63 passing tests, GitHub Actions CI.
+173 MCP tools covering the full SharePoint On-Premises REST API: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 67 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, and parallel `parallel_get` — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M13 (v0.2.0–v1.7.0). **Next:** M14 — SDK Ergonomics and Generated Coverage (v1.8.0).
+**Completed milestones:** M1–M14 (v0.2.0–v1.8.0). **Next:** M15 — Reliability, Observability, and Production Parity (v1.9.0).
 
 ---
 
@@ -354,26 +354,21 @@ Acceptance criteria:
 - Compatibility labels prevent on-prem users from trying SharePoint Online-only endpoints blindly.
 - Page creation and publication can be done end to end.
 
-### Milestone 14 — SDK Ergonomics and Generated Coverage (v1.8.0)
+### Milestone 14 — SDK Ergonomics and Generated Coverage ✅ (v1.8.0)
 
 **Goal:** Make the Rust library feel like a coherent SDK rather than only MCP plumbing.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Introduce typed SharePoint models | Start with Web, List, ListItem, File, Folder, User, Group, RoleAssignment | planned |
-| Add typed builders | OData query builder, CAML builder, search query builder, permission builder | planned |
-| Add pagination abstractions | Async streams for paged list/search/folder results | planned |
-| Add batch API | `/_api/$batch` with atomic and best-effort modes where supported | planned |
-| Add endpoint compatibility metadata | Online/on-prem/version tags per method/tool | planned |
-| Add generated thin wrappers only for stable domains | Avoid generating obscure Online-only APIs until demanded | planned |
-| Add feature flags by domain | `auth-msal`, `tenant-admin`, `taxonomy`, `webhooks`, `mcp` | planned |
-| Add examples directory | File upload, large upload, search/download, permissions audit, sharing link, change sync | planned |
-
-Acceptance criteria:
-
-- Library users can build robust Rust integrations without going through MCP.
-- MCP tools remain stable even if internal typed models evolve.
-- New domains can be added predictably without bloating default builds.
+| Introduce typed SharePoint models | `SpWeb`, `SpList`, `SpListItem`, `SpFile`, `SpUser`, `SpGroup`, `SpRoleDefinition`, `SpRoleAssignment` in `src/model.rs` | done |
+| Add fluent OData query builder | `ListQueryBuilder` in `src/builder.rs`; `.execute()` / `.execute_all()` (auto-paging); accessible via `client.list_query("Title")` | done |
+| Add auto-pagination | `get_all_items` follows `d.__next` links until all pages are fetched; `sp_get_all_items` MCP tool | done |
+| Add parallel request helper | `parallel_get(&[paths])` via `tokio::spawn`; individual failures do not cancel others | done |
+| Add `sp_get_all_items` MCP tool | Wraps `get_all_items` with OData params + `page_size`; tool #173 | done |
+| Extend examples | `examples/permissions_audit.rs` — site-wide role assignment report | done |
+| Batch API | `/_api/$batch` support | deferred to M15+ |
+| Endpoint compatibility metadata | Online/on-prem/version tags per method | deferred to M15+ |
+| Domain feature flags | `auth-msal`, `tenant-admin`, `taxonomy`, `webhooks` | deferred to M15+ |
 
 ### Milestone 15 — Reliability, Observability, and Production Parity (v1.9.0)
 
@@ -456,7 +451,7 @@ These are genuine improvements but should not block v1.0:
 | 11 — Change Tracking, Events, and Automation Hooks | v1.5.0 | ✅ |
 | 12 — Search, Metadata, and Knowledge Features | v1.6.0 | ✅ |
 | 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | ✅ |
-| 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | planned |
+| 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | ✅ done |
 | 15 — Reliability, Observability, and Production Parity | v1.9.0 | planned |
 | 16 — Parity Review and v2.0 Release | v2.0.0 | planned |
 

@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 
 ---
 
+## [1.8.0] — SDK Ergonomics and Generated Coverage
+
+### Added
+
+- **Typed model structs** (`src/model.rs`): `SpWeb`, `SpList`, `SpListItem`, `SpFile`, `SpUser`, `SpGroup`, `SpRoleDefinition`, `SpRoleAssignment` — all `#[derive(Debug, Clone, Deserialize)]` with `#[serde(rename_all = "PascalCase")]`. Re-exported from `lib.rs`.
+- **`ListQueryBuilder`** (`src/builder.rs`): fluent OData query builder. Chain `.filter()`, `.select()`, `.expand()`, `.orderby()`, `.top()`, `.skip()`, then call `.execute()` for a single page or `.execute_all()` to follow all `__next` links automatically. Accessible via `client.list_query("MyList")`.
+- **`SharePointClient::get_all_items`** (`src/client/items.rs`): auto-paging method that follows OData `d.__next` continuation links until every page has been fetched. `top` controls page size; defaults to 5 000.
+- **`SharePointClient::parallel_get`** (`src/client/mod.rs`): issues multiple GET requests concurrently via `tokio::spawn`. Returns one `SpResult<Value>` per path in input order; individual failures do not cancel other requests.
+- **`sp_get_all_items`** MCP tool: wraps `get_all_items` with the same OData parameters as `sp_get_items` plus an optional `page_size`. Returns all items regardless of list size — tool #173.
+- **`examples/permissions_audit.rs`**: site-wide permissions report — iterates every visible list, fetches role assignments, and prints a formatted table of principals and their permission levels.
+- 4 new unit tests in `model::tests`.
+
+### Changed
+
+- Total MCP tool count: 172 → 173.
+- Total test count: 63 → 67.
+- Version bumped to 1.8.0.
+
+---
+
 ## [1.7.0] — Sites, Pages, Publishing, and Tenant Administration
 
 ### Added

@@ -169,6 +169,22 @@ pub struct GetItemsParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetAllItemsParams {
+    #[schemars(description = "Exact title of the list to query")]
+    pub list_title: String,
+    #[schemars(description = "OData $filter expression, e.g. \"Status eq 'Active'\"")]
+    pub filter: Option<String>,
+    #[schemars(description = "Comma-separated fields to return, e.g. \"ID,Title,Modified\"")]
+    pub select: Option<String>,
+    #[schemars(description = "Comma-separated relationships to expand, e.g. \"File,Author\"")]
+    pub expand: Option<String>,
+    #[schemars(description = "OData $orderby expression, e.g. \"Modified desc\"")]
+    pub orderby: Option<String>,
+    #[schemars(description = "Page size per HTTP request (default 5000, SharePoint maximum ~5000)")]
+    pub page_size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ItemByIdParams {
     #[schemars(description = "Title of the list")]
     pub list_title: String,
@@ -2483,6 +2499,26 @@ impl SharePointServer {
             try_sp!(self.client.delete_web_event_receiver(&p.receiver_id).await)
         };
         ok(v)
+    }
+
+    // ── Auto-pagination ───────────────────────────────────────────────────────
+
+    #[tool(description = "Retrieve ALL items from a SharePoint list, automatically following __next pagination links until every page has been fetched. Use this instead of sp_get_items when a list may have more than 5 000 items. Supports the same OData filter, select, expand, and orderby parameters as sp_get_items. page_size controls how many items are fetched per HTTP request (default 5000).")]
+    async fn sp_get_all_items(&self, Parameters(p): Parameters<GetAllItemsParams>) -> CallToolResult {
+        let q = ItemQuery {
+            filter: p.filter.as_deref(),
+            select: p.select.as_deref(),
+            expand: p.expand.as_deref(),
+            orderby: p.orderby.as_deref(),
+            top: p.page_size.or(Some(5000)),
+            skip: None,
+        };
+        let v = try_sp!(self.client.get_all_items(&p.list_title, q).await);
+        ok_vec_guided(
+            v,
+            "All pages have been fetched. Use the returned items directly — no further pagination calls are needed.",
+            "Report the total item count and a concise summary of the data. Highlight any notable patterns (e.g. status distribution, date ranges).",
+        )
     }
 
     // ── Utility ───────────────────────────────────────────────────────────────

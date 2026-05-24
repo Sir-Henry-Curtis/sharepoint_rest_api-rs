@@ -40,6 +40,35 @@ impl SharePointClient {
         Ok(unwrap_results(v))
     }
 
+    /// Retrieve all items from a list, following SharePoint's `d.__next` pagination links
+    /// until every page has been fetched.
+    ///
+    /// Set `q.top` to control the page size (SharePoint caps each page at ~5 000 items).
+    /// Unlike [`get_items`](Self::get_items), `q.skip` is ignored because OData server-side
+    /// paging via `__next` does not support explicit skip on subsequent pages.
+    pub async fn get_all_items(&self, list_title: &str, q: ItemQuery<'_>) -> SpResult<Vec<Value>> {
+        let path = format!("/web/lists/getbytitle('{}')/items", enc(list_title));
+        let mut params: Vec<(&str, String)> = vec![];
+        if let Some(f) = q.filter  { params.push(("$filter",  f.to_string())); }
+        if let Some(s) = q.select  { params.push(("$select",  s.to_string())); }
+        if let Some(e) = q.expand  { params.push(("$expand",  e.to_string())); }
+        if let Some(o) = q.orderby { params.push(("$orderby", o.to_string())); }
+        if let Some(t) = q.top    { params.push(("$top",     t.to_string())); }
+
+        let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let raw = self.get_with_query(&path, &pairs).await?;
+        let mut next_url = raw.pointer("/d/__next").and_then(|v| v.as_str()).map(str::to_owned);
+        let mut all = unwrap_results(raw);
+
+        while let Some(url) = next_url {
+            let raw = self.get_from_url(&url).await?;
+            next_url = raw.pointer("/d/__next").and_then(|v| v.as_str()).map(str::to_owned);
+            all.extend(unwrap_results(raw));
+        }
+
+        Ok(all)
+    }
+
     pub async fn get_item(&self, list_title: &str, id: u64) -> SpResult<Value> {
         let path = format!("/web/lists/getbytitle('{}')/items({})", enc(list_title), id);
         let v = self.get(&path).await?;

@@ -421,6 +421,59 @@ impl SharePointClient {
     pub async fn invalidate_digest(&self) {
         *self.digest.lock().await = None;
     }
+
+    /// GET a full absolute URL and parse the JSON response.
+    ///
+    /// Used internally to follow OData `__next` pagination links, which are
+    /// absolute URLs returned by SharePoint in the `d.__next` field.
+    pub(crate) async fn get_from_url(&self, url: &str) -> SpResult<Value> {
+        let rb = self
+            .http
+            .get(url)
+            .header(header::ACCEPT, ACCEPT_JSON);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// Issue multiple GET requests concurrently using `tokio::spawn`.
+    ///
+    /// Returns one `SpResult<Value>` per path in the same order as the input.
+    /// A failure in one request does not cancel the others — each result is
+    /// independent so callers can handle partial successes.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let client = sharepoint_mcp::SharePointClient::new(sharepoint_mcp::Config::from_env()?)?;
+    /// let results = client.parallel_get(&["/web", "/site", "/web/lists"]).await;
+    /// for (path, res) in ["/web", "/site", "/web/lists"].iter().zip(results) {
+    ///     match res {
+    ///         Ok(v)  => println!("{}: ok", path),
+    ///         Err(e) => println!("{}: {}", path, e),
+    ///     }
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn parallel_get(&self, paths: &[&str]) -> Vec<SpResult<Value>> {
+        let handles: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let client = self.clone();
+                let path = path.to_string();
+                tokio::spawn(async move { client.get(&path).await })
+            })
+            .collect();
+
+        let mut results = Vec::with_capacity(handles.len());
+        for handle in handles {
+            match handle.await {
+                Ok(r) => results.push(r),
+                Err(e) => results.push(Err(SpError::sp(format!("Task panicked: {}", e)))),
+            }
+        }
+        results
+    }
 }
 
 /// Strip the verbose OData wrapper and return just the results array or object
