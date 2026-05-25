@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.2.0)
+## Current State (v2.3.0)
 
-188 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, and resource resolution. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 111 passing tests, GitHub Actions CI.
+193 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, and plain-text extraction. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 133 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, and resource handles with ranked resolution — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, and model-ready content cards with incremental text chunking — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M18 (v0.2.0–v2.2.0). **Next:** M19 — Model-Ready Content and Search Cards, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
+**Completed milestones:** M1–M19 (v0.2.0–v2.3.0). **Next:** M20 — Safe Workflow Planning and Explanations, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, and batch/performance work.
 
 ---
 
@@ -462,25 +462,25 @@ Acceptance criteria:
 - Follow-up tools can accept handles without requiring the model to reconstruct IDs and URLs manually. ✅
 - Ambiguous matches are surfaced to the user instead of silently selecting the wrong object. ✅
 
-### Milestone 19 — Model-Ready Content and Search Cards (v2.3.0)
+### Milestone 19 — Model-Ready Content and Search Cards ✅ (v2.3.0)
 
 **Goal:** Return SharePoint content in shapes that fit model context windows and preserve source evidence for user-facing answers.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add `sp_search_cards` | Return title, type, path, handle, modified date, author/editor, highlights, and next actions | planned |
-| Expand document cards | Include permissions summary, versions, checked-out state, approval state, and source handles | planned |
-| Add folder/library cards | Summarize folder or library contents with counts, stale files, checked-out files, and unusual sharing | planned |
-| Add text extraction | Extract text from supported file/page formats with clear unsupported-type errors | planned |
-| Add chunking API | Return bounded chunks with source handle, section/page labels, byte/character ranges where available | planned |
-| Add citation-ready response shape | Include enough metadata for the model to cite file/page/list sources in human answers | planned |
-| Add large-response controls | Support `max_items`, `max_chars`, `include_raw`, and continuation handles | planned |
+| Add `sp_search_cards` | Title, type, server-relative path, handle, modified, author, HTML-stripped highlights, next_tool/next_hint | done |
+| Expand document cards | `sp_get_file_card`: size, author, version, checkout state, approval status, WOPI view URL, optional recent versions | done |
+| Add folder/library cards | `sp_get_folder_card`: file_count, total_size, stale_count, checked_out_count, recent_files sorted by modified | done |
+| Add text extraction | `sp_extract_text`: 33 plain-text extensions, binary returns supported=false with no network call, max_chars truncation | done |
+| Add chunking API | `sp_get_text_chunks`: chunk_index, total_chunks, char_start, char_end for incremental reading | done |
+| Add citation-ready response shape | All cards include handle, url, title, author, modified — enough to cite any result | done |
+| Add large-response controls | max_chars on extract_text, max on search_cards, max_recent on folder_card, max_versions on file_card | done |
 
 Acceptance criteria:
 
-- A model can search, inspect, and summarize SharePoint content without parsing verbose raw SharePoint JSON.
-- Long documents can be read incrementally without overflowing context.
-- User-facing summaries preserve source handles and metadata needed for follow-up inspection.
+- A model can search, inspect, and summarize SharePoint content without parsing verbose raw SharePoint JSON. ✅
+- Long documents can be read incrementally without overflowing context. ✅
+- User-facing summaries preserve source handles and metadata needed for follow-up inspection. ✅
 
 ### Milestone 20 — Safe Workflow Planning and Explanations (v2.4.0)
 

@@ -11,7 +11,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, resolver::parse_handle, search::{normalize_search_rows, SearchQuery}, SharePointClient};
+use crate::client::{cards::is_text_extractable, changes::ChangeQuery, items::{CamlQuery, ItemQuery}, resolver::parse_handle, search::{normalize_search_rows, SearchQuery}, SharePointClient};
 use crate::config::Config;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -1000,6 +1000,50 @@ pub struct DeleteEventReceiverParams {
     pub list_title: Option<String>,
     #[schemars(description = "Event receiver GUID (from sp_get_web_event_receivers or sp_get_list_event_receivers)")]
     pub receiver_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchCardsParams {
+    #[schemars(description = "Full-text search query")]
+    pub query: String,
+    #[schemars(description = "Maximum number of result cards to return (default 10)")]
+    pub max: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FileCardParams {
+    #[schemars(description = "Server-relative URL of the file, e.g. /sites/mysite/Docs/file.docx")]
+    pub url: String,
+    #[schemars(description = "Include up to this many recent versions in the card (default 0 = skip versions)")]
+    pub max_versions: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FolderCardParams {
+    #[schemars(description = "Server-relative URL of the folder or document library, e.g. /sites/mysite/Shared Documents")]
+    pub url: String,
+    #[schemars(description = "Number of days without modification before a file is considered stale (default 90)")]
+    pub stale_days: Option<u64>,
+    #[schemars(description = "Maximum number of most-recently-modified files to include in the summary (default 5)")]
+    pub max_recent: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExtractTextParams {
+    #[schemars(description = "Server-relative URL of the file to read, e.g. /sites/mysite/notes.txt")]
+    pub url: String,
+    #[schemars(description = "Maximum characters to return (default 0 = no limit). Use to stay within context window budgets.")]
+    pub max_chars: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TextChunkParams {
+    #[schemars(description = "Server-relative URL of the plain-text file to chunk")]
+    pub url: String,
+    #[schemars(description = "Characters per chunk (default 4000). Tune to fit your context window.")]
+    pub chunk_size: Option<usize>,
+    #[schemars(description = "Zero-based chunk index to retrieve (default 0). Increment to read subsequent pages.")]
+    pub chunk_index: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -2691,6 +2735,83 @@ impl SharePointServer {
             v,
             "All pages have been fetched. Use the returned items directly — no further pagination calls are needed.",
             "Report the total item count and a concise summary of the data. Highlight any notable patterns (e.g. status distribution, date ranges).",
+        )
+    }
+
+    // ── Content Cards and Text Extraction ────────────────────────────────────
+
+    #[tool(description = "Run a full-text search and return model-ready cards instead of raw SharePoint JSON. Each card includes an opaque handle, title, resource_type, server-relative url, file extension, author, last-modified date, HTML-stripped highlights, and next_tool/next_hint for immediate follow-up. Use this instead of sp_search when you want structured results the model can cite directly.")]
+    async fn sp_search_cards(&self, Parameters(p): Parameters<SearchCardsParams>) -> CallToolResult {
+        let max = p.max.unwrap_or(10);
+        let cards = try_sp!(self.client.search_cards(&p.query, max).await);
+        let json_cards: Vec<serde_json::Value> = cards.iter().map(|c| c.to_json()).collect();
+        ok_guided(
+            serde_json::Value::Array(json_cards),
+            "For each file card, pass the url to sp_get_file_card for enriched metadata or sp_extract_text to read content. Use the handle in sp_inspect_handle to verify the resource is still accessible.",
+            "Report each result's title, resource_type, author, modified date, and highlights. Offer to open or read any specific file.",
+        )
+    }
+
+    #[tool(description = "Return an enriched metadata card for a SharePoint file: name, title, size, author, last-modified date, version label, checkout status, approval status, WOPI view URL, and optional recent versions. Use this after sp_search_cards or sp_resolve_file to get full file context before reading or editing.")]
+    async fn sp_get_file_card(&self, Parameters(p): Parameters<FileCardParams>) -> CallToolResult {
+        let max_versions = p.max_versions.unwrap_or(0);
+        let card = try_sp!(self.client.get_file_card(&p.url, max_versions).await);
+        ok_guided(
+            card.to_json(),
+            "Use wopi_view_url to open the file in browser. Pass url to sp_extract_text to read its text content (plain-text files only). Use the handle in sp_inspect_handle to refresh metadata.",
+            "Report the file's title, version, size, author, modified date, and checkout/approval status. Note if the file is checked out or pending approval.",
+        )
+    }
+
+    #[tool(description = "Return a summary card for a SharePoint folder or document library: file count, subfolder count, total size, stale-file count (not modified in stale_days), checked-out file count, and a list of the most-recently-modified files. Use this to understand library contents before searching or downloading.")]
+    async fn sp_get_folder_card(&self, Parameters(p): Parameters<FolderCardParams>) -> CallToolResult {
+        let stale_days = p.stale_days.unwrap_or(90);
+        let max_recent = p.max_recent.unwrap_or(5);
+        let card = try_sp!(self.client.get_folder_card(&p.url, stale_days, max_recent).await);
+        ok_guided(
+            card.to_json(),
+            "Use sp_get_file_card on any recent_files entry to inspect a specific file. Use sp_get_folder_files for the full file list.",
+            "Report file_count, total_size_bytes, stale_count, and checked_out_count. Highlight any files that are checked out or stale.",
+        )
+    }
+
+    #[tool(description = "Extract plain text from a SharePoint file and return it directly in the response. Supported formats: txt, csv, md, html, json, yaml, xml, and common code file types (py, rs, js, ts, cs, sql, …). Returns supported=false for binary formats (docx, pdf, xlsx, …) with no network call — use sp_get_file_card for those. Set max_chars to stay within context window budgets (0 = no limit).")]
+    async fn sp_extract_text(&self, Parameters(p): Parameters<ExtractTextParams>) -> CallToolResult {
+        let max_chars = p.max_chars.unwrap_or(0);
+        let result = try_sp!(self.client.extract_text(&p.url, max_chars).await);
+        if !result.supported {
+            return sp_err(format!(
+                "Text extraction is not supported for .{} files. \
+                 Supported plain-text extensions: txt, csv, md, html, json, yaml, xml, \
+                 and common code types. Use sp_get_file_card to inspect metadata instead.",
+                result.extension
+            ));
+        }
+        ok_guided(
+            result.to_json(),
+            "If truncated=true, call sp_get_text_chunks with chunk_size and chunk_index to read the rest incrementally.",
+            "Report char_count and whether the result was truncated. Summarize the content and offer to read more if truncated.",
+        )
+    }
+
+    #[tool(description = "Read a plain-text file incrementally by returning one bounded chunk at a time. Call with chunk_index=0 first; use total_chunks to know how many calls are needed to read the full file. chunk_size controls characters per chunk (default 4000 — tune to your context window). Only plain-text formats are supported (same as sp_extract_text).")]
+    async fn sp_get_text_chunks(&self, Parameters(p): Parameters<TextChunkParams>) -> CallToolResult {
+        let chunk_size = p.chunk_size.unwrap_or(4000);
+        let chunk_index = p.chunk_index.unwrap_or(0);
+        // Validate extension before making the network call
+        let ext = p.url.rsplit('.').next().unwrap_or("").to_lowercase();
+        if !is_text_extractable(&ext) {
+            return sp_err(format!(
+                "Text chunking is not supported for .{} files. \
+                 Use sp_extract_text or sp_get_file_card instead.",
+                ext
+            ));
+        }
+        let chunk = try_sp!(self.client.get_text_chunks(&p.url, chunk_size, chunk_index).await);
+        ok_guided(
+            chunk.to_json(),
+            "If chunk_index + 1 < total_chunks, call sp_get_text_chunks again with chunk_index incremented to read the next page.",
+            "Report chunk_index, total_chunks, char_start, char_end, and a summary of this chunk's content. Tell the user how many chunks remain.",
         )
     }
 

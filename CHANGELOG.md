@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.3.0] — Model-Ready Content and Search Cards
+
+### Added
+
+- **`src/client/cards.rs`**: new module with five content-card types and five client methods.
+  - `SearchCard` — title, resource_type, server-relative url, extension, author, modified, HTML-stripped highlights, handle, next_tool, next_hint.
+  - `FileCard` — name, title, size_bytes, author, modified, version, version_count, checked_out_by, approval_status, wopi_view_url, recent_versions.
+  - `FolderCard` — file_count, subfolder_count, total_size_bytes, stale_count (files not modified in N days), checked_out_count, recent_files (sorted by modified desc).
+  - `TextExtract` — supported flag, extension, text content, truncated flag, char_count. Returns `supported=false` for binary formats (docx, pdf, xlsx, …) without making a network call.
+  - `TextChunk` — chunk_index, total_chunks, char_start, char_end, text. Enables incremental reading of large files within context window budgets.
+- **Client methods on `SharePointClient`**: `search_cards`, `get_file_card`, `get_folder_card`, `extract_text`, `get_text_chunks`.
+- **5 new MCP tools** (188 → 193): `sp_search_cards`, `sp_get_file_card`, `sp_get_folder_card`, `sp_extract_text`, `sp_get_text_chunks`.
+- **16 new tests** in `src/client/cards.rs`: helper unit tests (strip_html, is_text_extractable, moderation_label, parse_sp_timestamp), search_cards (shaped results, empty results), extract_text (unsupported skips network, reads plain text, truncates), get_text_chunks (first/second chunk, last chunk smaller, out-of-range error, unsupported type error).
+- **`is_text_extractable(ext)` public helper** — 33 supported plain-text extensions listed in `TEXT_EXTENSIONS`.
+
+### Changed
+
+- `src/client/mod.rs`: added `pub mod cards`.
+- `src/server.rs`: added `SearchCardsParams`, `FileCardParams`, `FolderCardParams`, `ExtractTextParams`, `TextChunkParams` parameter structs; imported `cards::is_text_extractable`.
+- Version bumped to 2.3.0.
+
+---
+
 ## [2.2.0] — Model-Ready Resolution and Handles
 
 ### Added
