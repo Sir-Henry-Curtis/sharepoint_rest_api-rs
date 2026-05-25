@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 
 ---
 
+## [3.1.0] — v3 Release Correctness
+
+### Fixed
+
+- **`sp_execute_batch` read-only bypass** — batches containing any write op (`post`, `patch`, `delete`) now trigger the `guard_write!` check before any HTTP call is made. All-GET batches are still permitted in read-only mode.
+- **Batch ChangeSet protocol** — write operations in `execute_batch` are now wrapped in a `--changeset` envelope per Microsoft's batch specification. GET operations remain as top-level batch parts. This is required for SharePoint Online and SP 2016+ to accept write operations in a batch request.
+- **Batch SP version claim** — corrected from "SP 2013+" to "SP 2016+ / SharePoint Online" in `batch.rs` module doc, `execute_batch` doc comment, and `sp_execute_batch` tool description.
+- **M25 roadmap/changelog accuracy** — removed claims about checksum upload, streaming download API, folder zip export, file-version bulk operations, and atomic batch mode; these were not implemented. Updated language to match what exists: resumable session state returned to caller, folder-mirror download, per-subrequest batch results, delete-all file versions.
+
+### Changed
+
+- `README.md` refreshed for v3.0.0: 274 tools, certificate auth and device-code helpers, 138 guarded write tools, batch as SP 2016+/Online.
+- `PARITY.md` refreshed for v3.0.0: auth, batch, taxonomy, pages, tenant admin, workflows, custom actions, analytics, and model-assistive tools all marked current.
+- `TOOLS.md` regenerated from the 274 current tool definitions.
+- Version bumped to 3.1.0.
+
+---
+
 ## [3.0.0] — Long-Tail SharePoint Domain Coverage
 
 ### Added
@@ -42,13 +60,13 @@ All notable changes to this project are documented here.
   - `BatchOp` enum: `Get`, `Post`, `Patch`, `Delete`.
   - `BatchBuilder` — fluent builder for composing operation sequences.
   - `BatchResult` — per-operation result with `index`, `status`, `body`, `ok`.
-  - `SharePointClient::execute_batch(ops)` — multipart/mixed batch request with response parsing. SP 2013+.
+  - `SharePointClient::execute_batch(ops)` — multipart/mixed batch request; GET ops are top-level parts, write ops are grouped in a ChangeSet envelope per Microsoft's specification. SP 2016+ / SharePoint Online.
 - **`src/client/files.rs`** additions:
   - `delete_all_file_versions` — deletes all non-current versions in one call (SP 2013+).
-  - `download_file_to_path` — streams file bytes to a local path, creating parent dirs automatically.
+  - `download_file_to_path` — writes file bytes to a local path, creating parent dirs automatically.
   - `download_folder_to_directory` — recursively downloads a folder tree to a local directory, returns per-file results.
-- **8 new MCP tools** (249 → 257): `sp_execute_batch`, `sp_start_upload_session`, `sp_upload_session_chunk`, `sp_finish_upload_session`, `sp_delete_all_file_versions`, `sp_download_file_to_path`, `sp_download_folder_to_directory`.
-- **4 new tests** in `batch.rs`: `extract_boundary_parses_quoted`, `extract_boundary_parses_unquoted`, `parse_batch_response_single_ok`, `parse_batch_response_mixed_status`, `batch_builder_accumulates_ops`.
+- **7 new MCP tools** (249 → 256): `sp_execute_batch`, `sp_start_upload_session`, `sp_upload_session_chunk`, `sp_finish_upload_session`, `sp_delete_all_file_versions`, `sp_download_file_to_path`, `sp_download_folder_to_directory`.
+- **5 new tests** in `batch.rs`: `extract_boundary_parses_quoted`, `extract_boundary_parses_unquoted`, `parse_batch_response_single_ok`, `parse_batch_response_mixed_status`, `batch_builder_accumulates_ops`.
 
 ### Changed
 

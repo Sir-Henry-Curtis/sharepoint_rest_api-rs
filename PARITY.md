@@ -1,14 +1,14 @@
 # SharePoint Parity Matrix
 
 **Reference:** `Office365-REST-Python-Client 2.6.x` (SharePoint functionality only)
-**This crate:** `sharepoint-mcp v2.1.0` — 183 MCP tools, dual library + binary
+**This crate:** `sharepoint-mcp v3.1.0` — 274 MCP tools, dual library + binary
 
 Coverage levels:
 - **Full** — first-class typed client methods, MCP tools, tests, and docs
 - **Basic** — key operations covered; some edge cases or advanced parameters use `sp_raw_get`/`sp_raw_post`
 - **Partial** — read or write only, or limited to the most common paths
 - **Raw** — reachable via `sp_raw_get`/`sp_raw_post` but no typed wrapper exists
-- **Deferred** — explicitly out of scope for now; tracked in ROADMAP
+- **Out of scope** — explicitly not planned; see bottom of this file
 
 ---
 
@@ -19,7 +19,7 @@ Coverage levels:
 | **Webs** | Full | **Full** | Get, create, update, delete, sub-webs, site properties, regional settings |
 | **Lists** | Full | **Full** | CRUD, fields, content types, views, CAML, OData, pagination, RenderListDataAsStream |
 | **List Items** | Full | **Full** | CRUD, attachments, versions, recycle, MERGE override, ETag-safe writes, CAML, OData, auto-paging |
-| **Files** | Full | **Full** | Upload (single + chunked), download, versions, checkout/checkin, publish/approve, move, copy, recycle, `$value` update, ResourcePath |
+| **Files** | Full | **Full** | Upload (single + chunked + resumable sessions), download (to base64 or local path), versions, checkout/checkin, publish/approve, move, copy, recycle, `$value` update, ResourcePath, delete-all versions, folder mirror download |
 | **Folders** | Full | **Full** | Get, create, delete, recycle, recursive listing, ResourcePath |
 | **Users** | Full | **Full** | Current user, site users, lookup by ID/login, ensure user, user profile (People Manager) |
 | **Groups** | Full | **Full** | CRUD, members, principal search |
@@ -40,7 +40,7 @@ Coverage levels:
 | **KQL Search** | Full | **Full** | GET + POST queries, result normalization, selected properties, source IDs, sort, refiners, refinement filters |
 | **People Search** | Full | **Full** | People search with display name, job title, department, email |
 | **Query Suggestions** | Basic | **Full** | Autocomplete via `fprequerysuggestions` |
-| **Search Cards** | Basic | **Partial** | `sp_get_document_card` composite helper; full search card format deferred to M19 |
+| **Search Cards** | Basic | **Full** | `sp_get_document_card` composite card; `sp_extract_text` plain-text extraction with chunking |
 
 ---
 
@@ -70,11 +70,11 @@ Coverage levels:
 | Domain | Python Client Coverage | This Crate | Notes |
 |--------|----------------------|------------|-------|
 | **Term store reads** | Full | **Full** | Groups, sets, terms via v2.1 API (SP 2019+/Online) |
-| **Term CRUD** | Full | **Partial** | Create and delete terms; no term update, label management, or hierarchy helpers yet — M22 |
-| **Term set CRUD** | Full | **Deferred** | M22 |
-| **Term group CRUD** | Full | **Deferred** | M22 |
-| **Taxonomy field helpers** | Full | **Deferred** | Creating managed metadata fields via REST is complex; M22 |
-| **Term search** | Basic | **Deferred** | M22 |
+| **Term CRUD** | Full | **Full** | Create, update, delete terms; child terms; term relations |
+| **Term set CRUD** | Full | **Full** | Create, update, delete term sets |
+| **Term group CRUD** | Full | **Full** | Create, delete term groups |
+| **Taxonomy field helpers** | Full | **Full** | Create managed metadata site columns via REST |
+| **Term search** | Basic | **Full** | `sp_search_terms` with text query |
 
 ---
 
@@ -82,13 +82,14 @@ Coverage levels:
 
 | Domain | Python Client Coverage | This Crate | Notes |
 |--------|----------------------|------------|-------|
-| **Site Pages CRUD** | Full | **Partial** | List and create modern pages (SP 2019+); no canvas/web-part content, scheduling — M23 |
-| **Page likes** | Basic | **Basic** | `sp_get_page_liked_by` read-only |
-| **Page comments** | Basic | **Deferred** | M23 |
-| **Web parts** | Full | **Deferred** | M23 |
-| **Classic/wiki pages** | Basic | **Deferred** | M23 |
-| **Document sets** | Full | **Deferred** | M23 |
-| **Publishing pages** | Full | **Deferred** | M23 |
+| **Site Pages CRUD** | Full | **Full** | List, create, get, update, copy, delete modern pages; canvas content read/write; web part list |
+| **Page likes** | Basic | **Full** | `sp_get_page_liked_by`, `sp_like_page`, `sp_unlike_page` |
+| **Page comments** | Basic | **Full** | List, add, delete page comments |
+| **News promotion** | Basic | **Full** | Promote/demote pages as news posts |
+| **Wiki pages** | Basic | **Full** | Create and update wiki pages via REST |
+| **Classic web part pages** | Basic | **Full** | Create classic web part pages |
+| **Document sets** | Full | **Full** | Create document sets, list contents |
+| **Content approval** | Basic | **Full** | Content approval report by moderation status |
 
 ---
 
@@ -102,15 +103,50 @@ Coverage levels:
 
 ---
 
-## Administration and Tenant
+## Administration and Tenant (SharePoint Online)
 
 | Domain | Python Client Coverage | This Crate | Notes |
 |--------|----------------------|------------|-------|
-| **Site collection creation** | Full | **Deferred** | No stable REST path for on-prem; M24 for Online admin client |
-| **Deleted site restore** | Basic | **Deferred** | M24 |
-| **Tenant settings** | Full | **Deferred** | M24 — requires separate admin URL and auth scope |
-| **App catalog** | Basic | **Deferred** | M24 |
-| **External user management** | Basic | **Deferred** | M24 |
+| **Modern site creation** | Full | **Full** | Team, communication, and group-connected sites via `SPSiteManager/Create` |
+| **Deleted site restore** | Basic | **Full** | List, restore, permanently delete from admin recycle bin |
+| **Tenant settings** | Full | **Full** | Get tenant properties, sharing settings |
+| **App catalog** | Basic | **Full** | List, get, deploy, retract tenant apps |
+| **Themes** | Basic | **Full** | Get theme options, apply theme to site |
+| **CDN** | Basic | **Full** | Get and add CDN origins (SP Online only) |
+| **External user management** | Basic | **Full** | List (paginated, filterable), remove external users |
+| **Storage and governance** | Basic | **Full** | Site storage metrics, governance report |
+
+---
+
+## Classic Workflows (SP 2013+)
+
+| Domain | Python Client Coverage | This Crate | Notes |
+|--------|----------------------|------------|-------|
+| **Workflow templates** | Basic | **Full** | List SP 2010 templates registered on the web |
+| **List workflow associations** | Basic | **Full** | List associations with subscription GUIDs |
+| **Workflow instances** | Basic | **Full** | Per-item and web-wide instance listing |
+| **Workflow control** | Basic | **Full** | Start workflow on list item, terminate running instance |
+
+Power Automate (cloud flows) are out of scope.
+
+---
+
+## Custom Actions
+
+| Domain | Python Client Coverage | This Crate | Notes |
+|--------|----------------------|------------|-------|
+| **Web-scoped custom actions** | Basic | **Full** | List, add, delete (ScriptLink, ribbon, ECB, SPFx app customizers) |
+| **Site-scoped custom actions** | Basic | **Full** | List, add, delete at site collection scope |
+
+---
+
+## Analytics, Audit, and Compliance
+
+| Domain | Python Client Coverage | This Crate | Notes |
+|--------|----------------------|------------|-------|
+| **Site usage** | Basic | **Full** | Bandwidth, hits, storage, visits |
+| **Audit settings** | Basic | **Full** | Read and write audit event bitmask, log trimming retention |
+| **In-place records management** | Basic | **Full** | Declare/undeclare items as records, check record status |
 
 ---
 
@@ -123,9 +159,9 @@ Coverage levels:
 | Cookie (FedAuth) | ✅ | ✅ | Full `Cookie` header value |
 | Azure AD client credentials | ✅ | ✅ | Token cached until 60 s before expiry |
 | Custom token provider | ✅ | ✅ | `TokenProvider` trait with `get_token()` |
-| Certificate auth | ✅ | **Deferred** | M21 |
-| Device code | ✅ | **Deferred** | M21 |
-| Interactive browser | ✅ | **Deferred** | M21; MCP server remains non-interactive |
+| Certificate auth | ✅ | ✅ | Via `AuthMode::Custom` with a certificate-backed `TokenProvider`; `src/device_code.rs` shows the pattern |
+| Device code | ✅ | ✅ | `begin_device_code_flow` / `poll_device_code_token` helpers in `src/device_code.rs` |
+| Interactive browser | ✅ | **Deferred** | MCP server is non-interactive; library can wrap via `TokenProvider` |
 | NTLM (native) | ✅ | **Deferred** | Requires SSPI/GSSAPI bindings — research spike planned |
 
 ---
@@ -143,11 +179,27 @@ Coverage levels:
 | ResourcePath (`%`/`#` names) | ✅ | ✅ | `GetByServerRelativePath(decodedUrl='...')` |
 | `$value` file/attachment | ✅ | ✅ | Binary content update via PUT |
 | `GetListItemChangesSinceToken` | ✅ | ✅ | Incremental list sync |
-| `$batch` requests | ✅ | **Deferred** | M25 |
+| `$batch` requests | ✅ | ✅ | GET ops as top-level parts; write ops in ChangeSet envelope. SP 2016+/Online. |
 | Retry on 429/503 | ✅ | ✅ | Exponential backoff, `Retry-After` header |
 | Concurrency limiting | Partial | ✅ | `SHAREPOINT_MAX_CONCURRENT` semaphore |
 | Audit logging | ❌ | ✅ | `SHAREPOINT_AUDIT_LOG` — writes logged at INFO |
 | Structured OData errors | Partial | ✅ | `SpError::OData { code, message }` |
+
+---
+
+## Model-Assistive Tools (No Python Equivalent)
+
+| Tool | Description |
+|------|-------------|
+| `sp_resolve_target` | Ranked resolution across lists, files, and search — canonical resource handle |
+| `sp_get_document_card` | Composite metadata + permissions + versions card in one call |
+| `sp_extract_text` | Plain-text extraction from Office/PDF files with source-preserving chunking |
+| `sp_get_permission_summary` | Human-readable permission explanation for a resource |
+| `sp_preview_update` | Safe preview of what a list item update would change |
+| `sp_get_change_digest` | Summarized recent changes to a list |
+| `sp_get_stale_content` | Report on items not modified within a threshold period |
+| `sp_explain_access` | Explains why a user does or doesn't have access to a resource |
+| `sp_plan_list_schema` | Schema validation and safe change planning for list fields |
 
 ---
 
@@ -159,19 +211,8 @@ The following Python client domains have no planned SharePoint REST equivalent i
 - SharePoint Add-in packaging and cross-domain libraries
 - Browser UI automation as a substitute for REST endpoints
 - Storing secrets outside user-provided configuration
-- Power Automate trigger wrappers
-- SharePoint Syntex / Content Center (evaluate in M26)
-- Marketplace and app principal management (evaluate in M26)
-- Classic workflow services (evaluate in M26)
-
----
-
-## Remaining High-Value Gaps (Ordered)
-
-1. **`$batch` requests** (M25) — bulk operations in a single HTTP call
-2. **Certificate and device-code auth** (M21) — enterprise auth completion
-3. **Deep taxonomy CRUD** (M22) — term sets, labels, hierarchy
-4. **Modern page content** (M23) — canvas, web parts, page lifecycle
-5. **Tenant admin client** (M24) — site collection creation, deleted site restore
-6. **Model-ready resolution** (M18) — `sp_resolve_target`, canonical resource handles
-7. **Content extraction and chunking** (M19) — text extraction, source-preserving search cards
+- Power Automate (cloud flow) trigger wrappers
+- SharePoint Syntex / Content Center (no stable on-prem REST surface)
+- Marketplace and app principal management (Graph-preferred; no typed wrappers planned)
+- Secure Store Service (no stable public REST surface)
+- Migration and mount APIs (deferred until a real automation use case appears)

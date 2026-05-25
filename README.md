@@ -1,6 +1,6 @@
 # sharepoint-mcp
 
-A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 183 tools to any AI assistant.
+A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 274 tools to any AI assistant.
 
 ---
 
@@ -92,13 +92,14 @@ Set exactly one of the following auth methods. If none are set the server operat
 | Bearer token | `SHAREPOINT_TOKEN` |
 | Cookie | `SHAREPOINT_COOKIE` (full cookie header value, e.g. `FedAuth=abc123`) |
 | Azure AD (client credentials) | `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_CLIENT_SECRET` |
+| Certificate (library only) | `AuthMode::Custom` with a certificate-backed `TokenProvider` |
 | Anonymous | _(none)_ |
 
 Priority order when multiple are set: Bearer → Cookie → Basic → Azure AD.
 
 **Azure AD setup:** Register an app in Entra ID, grant it `Sites.Selected` (or broader) SharePoint application permission, and obtain admin consent. Set the three required variables and optionally override `SHAREPOINT_AUTHORITY` for national clouds (GCC High/DoD: `https://login.microsoftonline.us`, China: `https://login.chinacloudapi.cn`). Tokens are fetched automatically and cached until 60 seconds before expiry.
 
-**Custom provider (library only):** Pass `AuthMode::Custom(Arc::new(my_provider))` when constructing `Config` directly. Implement the `TokenProvider` trait to integrate MSAL, device-code flow, certificate auth, or any other mechanism. Your implementation handles caching and refresh.
+**Custom provider (library only):** Pass `AuthMode::Custom(Arc::new(my_provider))` when constructing `Config` directly. Implement the `TokenProvider` trait to integrate MSAL, device-code flow, certificate auth, interactive browser auth, or any other mechanism. Your implementation handles caching and refresh. See `src/device_code.rs` for a built-in device-code flow helper.
 
 ---
 
@@ -141,7 +142,7 @@ To re-enable writes: `unset SHAREPOINT_READ_ONLY` or `export SHAREPOINT_READ_ONL
 
 The server's own capability description updates dynamically when read-only mode is active, so the model is informed at connection time.
 
-Blocked operations (93 tools): all create/update/delete/recycle/share/admin operations on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, and `sp_raw_post`.
+Blocked operations (138 tools): all create/update/delete/recycle/share/admin operations on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, custom actions, workflows, audit settings, records management, tenant admin operations, batch write ops, and `sp_raw_post`.
 
 ---
 
@@ -170,7 +171,11 @@ export RUST_LOG=sharepoint_mcp=info
 
 ### Read-only mode for agent safety
 
-For agents that should only read and search SharePoint without any risk of modification, set `SHAREPOINT_READ_ONLY=true`. All 97 write tools are blocked at the MCP layer — no HTTP write call is ever made. The server updates its own capability description to inform the connecting model that it is operating in read-only mode.
+For agents that should only read and search SharePoint without any risk of modification, set `SHAREPOINT_READ_ONLY=true`. All 138 write tools are blocked at the MCP layer — no HTTP write call is ever made, including write operations inside `sp_execute_batch`. The server updates its own capability description to inform the connecting model that it is operating in read-only mode.
+
+### Migration from v2.x to v3.x
+
+Tool names are unchanged — all `sp_*` tool names from v2.x are present in v3.x. New tools have been added across v2.2–v3.1. See [TOOLS.md](TOOLS.md) for the current 274-tool index.
 
 ### Migration from v1.x to v2.x
 
@@ -178,13 +183,13 @@ See [TOOLS.md — Migration Guide](TOOLS.md#migration-guide-v1x--v2x) for the fu
 
 - `SpError` has a new `OData` variant — update exhaustive `match` arms.
 - `Config` struct has two new fields — add `max_concurrent: 0, audit_log: false` to any direct struct literals.
-- All tool names are unchanged. 183 `sp_*` tool names are stable for the v2.x series.
+- All tool names are unchanged. The v2.x tool names are stable and carried forward into v3.x.
 
 ---
 
 ## Tool index
 
-The MCP server exposes 183 `sp_*` tools. See [TOOLS.md](TOOLS.md) for the complete index including SharePoint version compatibility and read-only status per tool. Tool names are stable for the v2.x release series.
+The MCP server exposes 274 `sp_*` tools. See [TOOLS.md](TOOLS.md) for the complete index including SharePoint version compatibility and read-only status per tool. Tool names are stable across the v2.x–v3.x series.
 
 The surface is intentionally grouped around SharePoint workflows rather than every raw REST type.
 
@@ -194,18 +199,25 @@ The surface is intentionally grouped around SharePoint workflows rather than eve
 | Lists, fields, content types, and views | `sp_get_lists`, `sp_create_list`, `sp_get_list_fields`, `sp_create_field_from_xml`, `sp_get_list_content_types`, `sp_add_list_ct_field_link`, `sp_get_list_views` |
 | List items and attachments | `sp_get_items`, `sp_get_all_items`, `sp_get_items_by_caml`, `sp_render_list_data`, `sp_get_item_versions`, `sp_restore_item_version`, `sp_add_item_attachment`, `sp_get_item_attachment_content` |
 | ETag-safe and compatibility writes | `sp_update_item_safe` (ETag-checked), `sp_delete_item_safe` (ETag-checked), `sp_update_item_merge` (MERGE override for SP 2010/2013) |
-| Files and folders | `sp_get_file`, `sp_get_file_content`, `sp_upload_file`, `sp_upload_file_chunked`, `sp_get_folder_files_recursive`, `sp_publish_file`, `sp_approve_file`, `sp_recycle_file`, `sp_update_file_content`, `sp_get_wopi_frame_url` |
+| Files and folders | `sp_get_file`, `sp_get_file_content`, `sp_upload_file`, `sp_upload_file_chunked`, `sp_start_upload_session`, `sp_get_folder_files_recursive`, `sp_publish_file`, `sp_approve_file`, `sp_recycle_file`, `sp_update_file_content`, `sp_download_file_to_path`, `sp_download_folder_to_directory` |
 | ResourcePath APIs (special filenames) | `sp_get_file_by_resource_path`, `sp_get_folder_by_resource_path` — for names containing `%` or `#` |
 | Users, groups, and profiles | `sp_get_current_user`, `sp_get_site_users`, `sp_ensure_user`, `sp_get_site_groups`, `sp_search_principals`, `sp_get_my_profile`, `sp_get_user_profile` |
 | Permissions and sharing | `sp_get_role_definitions`, `sp_create_role_definition`, `sp_get_user_effective_permissions`, `sp_break_item_inheritance`, `sp_create_sharing_link`, `sp_share_object`, `sp_unshare_object` |
 | Search and discovery | `sp_search`, `sp_search_post`, `sp_search_people`, `sp_suggest`, `sp_get_query_suggestions`, normalized search results |
-| Managed metadata | `sp_get_term_store_groups`, `sp_get_term_sets`, `sp_get_terms`, `sp_create_term`, `sp_delete_term` |
+| Managed metadata (full term store CRUD) | `sp_get_term_store_groups`, `sp_get_term_sets`, `sp_get_terms`, `sp_create_term`, `sp_delete_term`, `sp_update_term_set`, `sp_create_term_group`, `sp_search_terms`, `sp_get_child_terms` |
 | Change tracking and sync | `sp_get_web_changes`, `sp_get_list_changes`, `sp_get_list_items_since_token`, `sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_get_alerts`, `sp_add_event_receiver` |
+| Modern pages, wiki, and document sets | `sp_get_page`, `sp_update_page`, `sp_get_page_canvas_content`, `sp_update_page_canvas_content`, `sp_promote_page_as_news`, `sp_create_wiki_page`, `sp_create_document_set` |
+| Tenant administration (SPO) | `sp_create_modern_site`, `sp_list_deleted_sites`, `sp_restore_deleted_site`, `sp_get_tenant_properties`, `sp_list_tenant_apps`, `sp_deploy_tenant_app`, `sp_get_cdn_origins`, `sp_get_external_users` |
+| Classic workflows | `sp_get_workflow_templates`, `sp_get_list_workflow_associations`, `sp_start_list_item_workflow`, `sp_terminate_workflow_instance` |
+| Custom actions | `sp_get_web_custom_actions`, `sp_add_web_custom_action`, `sp_get_site_custom_actions` |
+| Analytics and compliance | `sp_get_site_usage`, `sp_get_audit_settings`, `sp_set_audit_settings`, `sp_declare_item_as_record`, `sp_get_item_record_status` |
+| Batch operations | `sp_execute_batch` — multiple ops in one HTTP round-trip (SP 2016+/Online; write ops blocked in read-only mode) |
+| Model-assistive tools | `sp_resolve_target`, `sp_get_document_card`, `sp_extract_text`, `sp_get_permission_summary`, `sp_preview_update`, `sp_get_stale_content` |
 | Site operations | `sp_get_recycle_bin`, `sp_restore_recycle_bin_items`, `sp_get_web_features`, `sp_activate_site_feature`, `sp_get_site_pages`, `sp_create_site_page`, `sp_get_hub_sites`, `sp_apply_site_design` |
 | Navigation and branding | `sp_get_top_nav_nodes`, `sp_add_quick_launch_node`, `sp_update_nav_node`, `sp_apply_web_theme`, `sp_set_site_logo` |
 | Raw/debug escape hatches | `sp_get_digest`, `sp_raw_get`, `sp_raw_post` |
 
-The raw tools accept paths relative to `/_api` and are useful for endpoints that are not yet wrapped. In read-only mode, `sp_raw_post` is blocked.
+The raw tools accept paths relative to `/_api` and are useful for endpoints that are not yet wrapped. In read-only mode, `sp_raw_post` and all write operations are blocked.
 
 ---
 
@@ -226,13 +238,13 @@ This project follows the same REST model: requests target `/_api/site`, `/_api/w
 | Search REST | Strong: GET search, POST search, people search, suggestions, refiners, selected properties, source IDs, and normalized rows are covered. |
 | OData query operations | Strong: `$select`, `$filter`, `$expand`, `$orderby`, `$top`, `$skip`, `$skiptoken` (opaque continuation token), and auto-pagination via `__next` links are all supported. |
 | Synchronization | Good: `SP.ChangeQuery`-based web/list changes (`sp_get_web_changes`, `sp_get_list_changes`) and Microsoft’s `GetListItemChangesSinceToken` endpoint (`sp_get_list_items_since_token`) are both wrapped. |
-| Batch requests | Gap: `/_api/$batch` multipart requests are not implemented yet. |
+| Batch requests | Good: `/_api/$batch` is implemented. GET ops are top-level parts; write ops use a ChangeSet envelope per spec. SP 2016+/Online. |
 | ETag and update semantics | Good: unconditional overwrite writes (`IF-MATCH: *`) are the default for agent-friendly workflows; ETag-checked variants (`sp_update_item_safe`, `sp_delete_item_safe`) and MERGE/DELETE HTTP method overrides for on-prem compat (`sp_update_item_merge`, `delete_override`) are also available. |
 | ResourcePath special-character support | Good: `sp_get_file_by_resource_path` and `sp_get_folder_by_resource_path` use `GetByServerRelativePath(decodedUrl=’...’)` for file names containing `%` or `#`. Standard URL-encoded wrappers remain for common cases. |
 | File and attachment update endpoints | Good: `sp_update_file_content` updates file bytes via `$value` PUT; `sp_get_item_attachment_content` downloads attachment bytes. Attachment `$value` update is deferred. |
 | Add-in-specific cross-domain APIs | Out of scope: `SP.AppContextSite`, `SP.RequestExecutor`, add-in manifests, and browser-hosted add-in packaging are not goals for this Rust client/MCP server. |
 
-Practical takeaway: for normal SharePoint automation this crate covers Microsoft’s documented REST workflows closely. The remaining gaps are batching (`/_api/$batch`), some advanced auth flows (certificate, device-code), and obscure Online-only administration domains. These are tracked in the roadmap.
+Practical takeaway: for normal SharePoint automation this crate covers Microsoft’s documented REST workflows closely. The remaining gaps are some advanced auth flows (native NTLM, interactive browser) and obscure Online-only administration domains. These are tracked in the roadmap.
 
 ---
 
@@ -245,10 +257,13 @@ The reference comparison target is `Office365-REST-Python-Client 2.6.2`, limited
 | Daily SharePoint operations | Strong: lists, items, files, folders, search, permissions, sharing, users, groups, views, content types, recycle bin, and change tracking are covered. |
 | Agent/MCP workflows | Strong: tools are schema-described, read-only guarded, and include guided responses for common result sets. |
 | Rust SDK ergonomics | Good: typed models, a fluent list query builder, auto-pagination, parallel GET helper, and no-MCP library builds are available. |
-| SharePoint Online administration | Partial: hub sites, site designs/scripts, and basic page operations exist; tenant admin, app catalog, deleted site restore, and admin reports remain roadmap items. |
-| Managed metadata/taxonomy | Partial: term groups, sets, terms, create term, and delete term exist; deeper term store operations and taxonomy field helpers remain roadmap items. |
-| Auth parity | Partial: Basic, Bearer, Cookie, Azure AD client credentials, custom token provider, and anonymous are supported; certificate, device-code, interactive, and full NTLM provider support remain roadmap items. |
-| Full Python SDK breadth | Partial: obscure and Online-only domains such as marketplace, secure store, workflows, content center, migration, analytics, and app principal management are intentionally deferred. |
+| SharePoint Online administration | Strong: hub sites, site designs, modern pages, tenant admin (site creation/deletion/restore, app catalog, CDN, external users, tenant settings, storage/governance reports). |
+| Managed metadata/taxonomy | Strong: full v2.1 term store CRUD — groups, sets, terms, create/delete/update terms, child terms, term search, taxonomy field creation. |
+| Auth parity | Good: Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider` (certificate, device-code, interactive — implement the trait), and anonymous are supported. Native NTLM and interactive browser remain deferred. |
+| Classic workflows | Good: workflow templates, list associations, per-item and web instances, start workflow, terminate instance (SP 2013+). Power Automate flows are out of scope. |
+| Custom actions | Good: web- and site-scoped custom action CRUD (ScriptLink, ribbon, ECB, SPFx app customizers). |
+| Analytics and compliance | Good: site usage stats, audit log configuration, in-place records management. |
+| Full Python SDK breadth | Partial: Secure Store, marketplace, app principal management, and Content Center/Syntex are intentionally out of scope. |
 
 ---
 
@@ -260,10 +275,10 @@ The crate exposes a `sharepoint_mcp` library that can be used in your own Rust a
 
 ```toml
 # Full library + MCP server (default)
-sharepoint-mcp = { version = "2.1", git = "..." }
+sharepoint-mcp = { version = "3.1", git = "..." }
 
 # Library only — no MCP overhead
-sharepoint-mcp = { version = "2.1", git = "...", default-features = false }
+sharepoint-mcp = { version = "3.1", git = "...", default-features = false }
 ```
 
 ### Basic example
@@ -411,7 +426,7 @@ Pre-built images are published to the GitHub Container Registry on every push to
 
 ```bash
 docker pull ghcr.io/<owner>/sharepoint-mcp:latest
-docker pull ghcr.io/<owner>/sharepoint-mcp:v2.1.0
+docker pull ghcr.io/<owner>/sharepoint-mcp:v3.1.0
 ```
 
 Replace `<owner>` with the GitHub organisation or user that owns the repository.

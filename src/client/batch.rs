@@ -3,10 +3,13 @@
 /// Batching combines multiple REST requests into a single HTTP round-trip,
 /// reducing latency and minimising round-trip overhead in high-volume workflows.
 ///
-/// **Compatibility:** `/_api/$batch` is supported on SharePoint 2013+ and
-/// SharePoint Online. Write operations (POST/PATCH/DELETE) in a batch are
-/// executed independently — there is no atomicity guarantee across all operations
-/// in a single batch request.
+/// **Compatibility:** `/_api/$batch` is supported on SharePoint 2016+ and
+/// SharePoint Online. It is not available on SharePoint 2013.
+///
+/// **ChangeSet semantics:** Write operations (POST/PATCH/DELETE) are grouped into
+/// a single ChangeSet envelope per Microsoft's batch specification. SharePoint
+/// ChangeSets are **not** atomic — they do not roll back on partial failure.
+/// Each operation result is reported individually regardless of others.
 ///
 /// **Usage pattern:**
 /// ```no_run
@@ -143,7 +146,12 @@ impl SharePointClient {
     /// than propagating as errors — the outer result only fails if the batch
     /// transport itself fails (network error, auth failure, etc.).
     ///
-    /// **SP 2013+ / SharePoint Online.**
+    /// GET operations are serialised as top-level batch parts. Write operations
+    /// (POST/PATCH/DELETE) are grouped in a single ChangeSet envelope per
+    /// Microsoft's batch specification. ChangeSets are not atomic — SharePoint
+    /// does not roll back earlier writes if a later one fails.
+    ///
+    /// **SP 2016+ / SharePoint Online.**
     pub async fn execute_batch(&self, ops: Vec<BatchOp>) -> SpResult<Vec<BatchResult>> {
         if ops.is_empty() {
             return Ok(Vec::new());
@@ -154,36 +162,59 @@ impl SharePointClient {
             .unwrap_or_default()
             .as_nanos() as u64;
         let boundary = format!("batch_{:016x}", t);
+        let changeset_boundary = format!("changeset_{:016x}", t.wrapping_add(1));
         let digest = self.request_digest().await?;
         let site_api = self.config.api_url();
 
+        let has_writes = ops.iter().any(|op| op.needs_write_headers());
+
         let mut body = String::new();
-        for op in &ops {
+
+        // Emit GET parts first as top-level batch parts.
+        for op in ops.iter().filter(|op| matches!(op, BatchOp::Get(_))) {
             body.push_str(&format!("--{}\r\n", boundary));
             body.push_str("Content-Type: application/http\r\n");
             body.push_str("Content-Transfer-Encoding: binary\r\n\r\n");
-
             let full_url = format!("{}{}", site_api, op.path());
-            body.push_str(&format!("{} {} HTTP/1.1\r\n", op.method_str(), full_url));
+            body.push_str(&format!("GET {} HTTP/1.1\r\n", full_url));
             body.push_str(&format!("Accept: {}\r\n", ACCEPT));
-
-            if op.needs_write_headers() {
-                body.push_str(&format!("X-RequestDigest: {}\r\n", digest));
-            }
-            if matches!(op, BatchOp::Patch(_, _)) {
-                body.push_str("IF-MATCH: *\r\n");
-            }
-
-            if let Some(json_val) = op.body_value() {
-                let json_str = serde_json::to_string(json_val).unwrap_or_default();
-                body.push_str(&format!("Content-Type: {}\r\n", CONTENT));
-                body.push_str(&format!("Content-Length: {}\r\n\r\n", json_str.len()));
-                body.push_str(&json_str);
-                body.push_str("\r\n");
-            } else {
-                body.push_str("\r\n");
-            }
+            body.push_str("\r\n");
         }
+
+        // Wrap all write ops in a single ChangeSet.
+        if has_writes {
+            body.push_str(&format!("--{}\r\n", boundary));
+            body.push_str(&format!(
+                "Content-Type: multipart/mixed; boundary=\"{}\"\r\n\r\n",
+                changeset_boundary
+            ));
+            for op in ops.iter().filter(|op| op.needs_write_headers()) {
+                body.push_str(&format!("--{}\r\n", changeset_boundary));
+                body.push_str("Content-Type: application/http\r\n");
+                body.push_str("Content-Transfer-Encoding: binary\r\n\r\n");
+
+                let full_url = format!("{}{}", site_api, op.path());
+                body.push_str(&format!("{} {} HTTP/1.1\r\n", op.method_str(), full_url));
+                body.push_str(&format!("Accept: {}\r\n", ACCEPT));
+                body.push_str(&format!("X-RequestDigest: {}\r\n", digest));
+
+                if matches!(op, BatchOp::Patch(_, _)) {
+                    body.push_str("IF-MATCH: *\r\n");
+                }
+
+                if let Some(json_val) = op.body_value() {
+                    let json_str = serde_json::to_string(json_val).unwrap_or_default();
+                    body.push_str(&format!("Content-Type: {}\r\n", CONTENT));
+                    body.push_str(&format!("Content-Length: {}\r\n\r\n", json_str.len()));
+                    body.push_str(&json_str);
+                    body.push_str("\r\n");
+                } else {
+                    body.push_str("\r\n");
+                }
+            }
+            body.push_str(&format!("--{}--\r\n", changeset_boundary));
+        }
+
         body.push_str(&format!("--{}--\r\n", boundary));
 
         let url = self.api("/$batch");

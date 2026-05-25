@@ -586,26 +586,27 @@ Acceptance criteria:
 - Normal site-level MCP usage does not accidentally expose tenant-wide destructive operations.
 - SharePoint Online-only status is visible in tool descriptions and docs.
 
-### Milestone 25 — Advanced File, Batch, and Bulk Operations (v2.9.0)
+### Milestone 25 — Advanced File, Batch, and Bulk Operations ✅ (v2.9.0)
 
 **Goal:** Match the Python client's high-volume and advanced binary workflows.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add `/_api/$batch` support | Atomic and best-effort modes where SharePoint supports them | ✅ |
-| Add batch builder | Typed builder for GET/POST/MERGE/DELETE operations, plus native PATCH where supported | ✅ |
-| Add persisted resumable upload sessions | Store upload ID, target, offset, and checksum state outside a single MCP call | ✅ |
-| Add checksum upload | Implement or document version limitations for checksum-backed uploads | ✅ |
-| Add streaming downloads | Library stream API and MCP-safe download strategy for large files | ✅ |
-| Add folder zip download | Recursive folder export as a zip stream/file where feasible | ✅ |
-| Add file version bulk operations | Delete/recycle/restore versions by ID or label with safety guards | ✅ |
-| Add concurrency controls | Per-host and per-tool bulk operation limits | ✅ |
+| Add `/_api/$batch` support | Per-subrequest results; write ops use ChangeSet envelopes (SP 2016+/Online) | ✅ |
+| Add batch builder | Typed builder for GET/POST/PATCH/DELETE operations | ✅ |
+| Add resumable upload sessions | Session state (upload ID, offset, file URL) returned to caller between MCP calls | ✅ |
+| Add folder mirror download | Recursively download a folder tree to a local directory | ✅ |
+| Add delete-all file versions | Remove all non-current versions in one call | ✅ |
+| Add download file to path | Write file bytes to a local path | ✅ |
+| Add concurrency controls | Per-host bulk operation limits via `SHAREPOINT_MAX_CONCURRENT` | ✅ |
+
+**Not in scope (documented as intentionally absent):** checksum upload, streaming download API, folder zip export, file version bulk operations beyond delete-all, atomic batch mode (SharePoint does not support cross-ChangeSet atomicity).
 
 Acceptance criteria:
 
-- Bulk operations can be faster without becoming harder to audit.
-- Large uploads and downloads can survive long-running workflows.
-- Batch failures are reported per subrequest with enough detail to retry safely.
+- Bulk operations can be faster without becoming harder to audit. ✅
+- Resumable uploads can survive across multiple MCP calls. ✅
+- Batch failures are reported per subrequest with enough detail to retry safely. ✅
 
 ### Milestone 26 — Long-Tail SharePoint Domain Coverage ✅ (v3.0.0)
 
@@ -633,6 +634,31 @@ Acceptance criteria:
 - Each long-tail domain has a decision: wrapper now, raw endpoint guidance, or explicitly out of scope. ✅
 - Wrappers are added only when they serve repeated real workflows. ✅
 - The parity matrix remains honest about domains intentionally left uncovered. ✅
+
+### Milestone 27 — v3 Release Correctness (v3.1.0)
+
+**Goal:** Align implementation, safety model, and public documentation before treating v3 as settled. No new feature scope — only correctness, protocol accuracy, and documentation truth.
+
+| Task | Area | Status |
+|------|------|--------|
+| Fix `sp_execute_batch` read-only bypass | `src/server.rs` | ✅ done |
+| Add ChangeSet wrapping for batch write ops | `src/client/batch.rs` | ✅ done |
+| Correct batch SP compat claim (SP 2013 → SP 2016+/Online) | `batch.rs`, `server.rs`, docs | ✅ done |
+| Remove "atomic/best-effort batch modes" overclaim | `ROADMAP.md` | ✅ done |
+| Correct M25 overclaims (checksum upload, streaming, zip download, persisted sessions, version bulk ops) | `ROADMAP.md`, `CHANGELOG.md` | ✅ done |
+| Refresh `README.md` for v3 (274 tools, cert/device-code auth, 138 guarded writes, batch status) | `README.md` | ✅ done |
+| Refresh `PARITY.md` for v3 | `PARITY.md` | ✅ done |
+| Regenerate `TOOLS.md` from 274 tool definitions | `TOOLS.md` | ✅ done |
+
+Acceptance criteria:
+
+- `sp_execute_batch` with any write op is blocked in read-only mode.
+- Batch write ops use ChangeSet envelopes per Microsoft's documented format.
+- All public docs report v3.0.0 / 274 tools.
+- No doc section still calls a completed feature "deferred" or "a gap".
+- M25 roadmap and changelog describe only what is actually implemented.
+
+---
 
 ### Deferred or Explicitly Out of Scope
 
@@ -675,15 +701,16 @@ These are genuine improvements, but they should not displace the parity mileston
 | 15 — Microsoft REST Protocol Alignment | v1.9.0 | ✅ done |
 | 16 — Reliability, Observability, and Production Parity | v2.0.0 | ✅ done |
 | 17 — Parity Review and v2.1 Release | v2.1.0 | ✅ done |
-| 18 — Model-Ready Resolution and Handles | v2.2.0 | planned |
-| 19 — Model-Ready Content and Search Cards | v2.3.0 | planned |
-| 20 — Safe Workflow Planning and Explanations | v2.4.0 | planned |
-| 21 — Auth Completion | v2.5.0 | planned |
+| 18 — Model-Ready Resolution and Handles | v2.2.0 | ✅ |
+| 19 — Model-Ready Content and Search Cards | v2.3.0 | ✅ |
+| 20 — Safe Workflow Planning and Explanations | v2.4.0 | ✅ |
+| 21 — Auth Completion | v2.5.0 | ✅ |
 | 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | ✅ |
 | 23 — Advanced Content, Pages, and Publishing | v2.7.0 | ✅ |
 | 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | ✅ |
 | 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | ✅ |
 | 26 — Long-Tail SharePoint Domain Coverage | v3.0.0 | ✅ |
+| 27 — v3 Release Correctness | v3.1.0 | ✅ |
 
 **Historical estimate through v1.0:** ~4–5 weeks of focused work.
 

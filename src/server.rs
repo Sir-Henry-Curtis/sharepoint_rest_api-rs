@@ -2869,13 +2869,20 @@ impl SharePointServer {
 
     // ── Batch — M25 ───────────────────────────────────────────────────────────
 
-    #[tool(description = "Execute multiple REST operations in a single batch HTTP request. operations is a JSON array where each item has 'op' ('get'|'post'|'patch'|'delete'), 'path' (relative to /_api), and optional 'body' (JSON object for post/patch). Returns one result per operation with status, body, and ok flag. Faster than individual calls for 3+ operations. SP 2013+.")]
+    #[tool(description = "Execute multiple REST operations in a single batch HTTP request. operations is a JSON array where each item has 'op' ('get'|'post'|'patch'|'delete'), 'path' (relative to /_api), and optional 'body' (JSON object for post/patch). Returns one result per operation with status, body, and ok flag. Faster than individual calls for 3+ operations. SP 2016+ / SharePoint Online. Write operations (post/patch/delete) are blocked in read-only mode.")]
     async fn sp_execute_batch(&self, Parameters(p): Parameters<BatchExecuteParams>) -> CallToolResult {
         use crate::client::batch::{BatchOp, BatchBuilder};
         let arr = match p.operations.as_array() {
             Some(a) => a.clone(),
             None => return sp_err("operations must be a JSON array"),
         };
+        // Check for any write ops before building, so read-only guard fires before any work.
+        let has_write = arr.iter().any(|item| {
+            !matches!(item["op"].as_str().unwrap_or("get"), "get")
+        });
+        if has_write {
+            guard_write!(self);
+        }
         let mut builder = BatchBuilder::new();
         for item in &arr {
             let op_str = item["op"].as_str().unwrap_or("get");
