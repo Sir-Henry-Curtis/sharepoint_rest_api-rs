@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.5.0)
+## Current State (v2.6.0)
 
-200 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning (schema inspection, field validation, update preview, permission explanation, changes digest, stale content). Multi-transport (stdio + HTTP/SSE), 7 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, Azure AD certificate assertion, device code flow bootstrap, custom `TokenProvider`), Docker/LiteLLM integration, read-only mode, AI-guided responses, 144 passing tests, GitHub Actions CI.
+214 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 150 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, and schema-aware workflow planning tools — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, and a full managed metadata / term store API — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M21 (v0.2.0–v2.5.0). **Next:** M22 — Deep Taxonomy and Managed Metadata.
+**Completed milestones:** M1–M22 (v0.2.0–v2.6.0). **Next:** M23 — Advanced Content, Pages, and Publishing.
 
 ---
 
@@ -528,14 +528,14 @@ Acceptance criteria:
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add term search | Search terms by label, optional set/group/language filters | planned |
-| Add term group CRUD | Create, update, delete groups where API/version allows | planned |
-| Add term set CRUD | Create, update, delete sets; support owner/contact/custom properties where available | planned |
-| Add term update | Rename terms, set descriptions, update custom properties, deprecate/reuse where supported | planned |
-| Add label management | Add/remove labels, set default label, language tag handling | planned |
-| Add hierarchy helpers | Children, parent, path, ancestors, merge/move/copy where available | planned |
-| Add taxonomy field helpers | Create managed metadata fields and wire hidden note fields when REST supports it; document raw XML fallback | planned |
-| Add compatibility tests | Separate SP2019+/Online v2.1 tests from legacy CSOM/SOAP fallback docs | planned |
+| Add term search | Search terms by label, optional set/group/language filters | ✅ |
+| Add term group CRUD | Create, update, delete groups where API/version allows | ✅ |
+| Add term set CRUD | Create, update, delete sets; support owner/contact/custom properties where available | ✅ |
+| Add term update | Rename terms, set descriptions, update custom properties, deprecate/reuse where supported | ✅ |
+| Add label management | Add/remove labels, set default label, language tag handling | ✅ |
+| Add hierarchy helpers | Children, parent, path, ancestors, merge/move/copy where available | ✅ |
+| Add taxonomy field helpers | Create managed metadata fields and wire hidden note fields when REST supports it; document raw XML fallback | ✅ |
+| Add compatibility tests | Separate SP2019+/Online v2.1 tests from legacy CSOM/SOAP fallback docs | ✅ |
 
 Acceptance criteria:
 
@@ -673,7 +673,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 19 — Model-Ready Content and Search Cards | v2.3.0 | planned |
 | 20 — Safe Workflow Planning and Explanations | v2.4.0 | planned |
 | 21 — Auth Completion | v2.5.0 | planned |
-| 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | planned |
+| 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | ✅ |
 | 23 — Advanced Content, Pages, and Publishing | v2.7.0 | planned |
 | 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | planned |
 | 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | planned |

@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.6.0] — Deep Taxonomy and Managed Metadata
+
+### Added
+
+- **`src/client/taxonomy.rs`** — expanded from 5 to 17 client methods covering the full SharePoint REST v2.1 term store surface:
+  - **Term store**: `get_term_store` — term store info, language tags.
+  - **Term group CRUD**: `get_term_group`, `create_term_group`, `update_term_group`, `delete_term_group`.
+  - **Term set CRUD**: `get_term_set`, `create_term_set`, `update_term_set`, `delete_term_set`.
+  - **Term CRUD**: `get_term`, `update_term` (rename labels, change descriptions, deprecate/re-enable), `create_child_term` (hierarchical creation), `get_term_children`, `get_term_relations`.
+  - **Search**: `search_terms(label, set_id, language_tag)` — POSTs to `/v2.1/termstore/searchTerm`.
+  - **Taxonomy field helpers**: `create_taxonomy_field(list_title, field_title, set_id, allow_multiple, required)` — creates a `TaxonomyFieldType` / `TaxonomyFieldTypeMulti` column and best-effort term-set wiring via PATCH; `get_list_taxonomy_fields(list_title)` — lists existing MM columns via v1 REST (SP 2013+ compatible).
+- **14 new MCP tools** (200 → 214): `sp_search_terms`, `sp_get_term`, `sp_get_term_set`, `sp_get_term_children`, `sp_create_term_group`, `sp_update_term_group`, `sp_delete_term_group`, `sp_create_term_set`, `sp_update_term_set`, `sp_delete_term_set`, `sp_update_term`, `sp_create_child_term`, `sp_create_taxonomy_field`, `sp_get_list_taxonomy_fields`.
+- **Version compatibility** documented on every method and tool description: v2.1 endpoint methods (SP 2019+ / Online), field creation (SP 2013+).
+- **6 new tests** in `taxonomy.rs`: `get_term_store_groups_returns_vec`, `create_term_group_posts_display_name`, `get_term_set_returns_value`, `get_terms_returns_vec`, `get_term_children_returns_vec`, `search_terms_posts_label`.
+
+### Changed
+
+- `src/client/taxonomy.rs`: existing `get_term_store_groups`, `get_term_sets`, `get_terms`, `create_term`, `delete_term` retained unchanged; new methods added alongside them.
+- `src/server.rs`: 11 new param structs added (`SearchTermsParams`, `CreateTermGroupParams`, `UpdateTermGroupParams`, `CreateTermSetParams`, `UpdateTermSetParams`, `GetTermParams`, `UpdateTermParams`, `CreateChildTermParams`, `GetTermChildrenParams`, `CreateTaxonomyFieldParams`).
+- Version bumped to 2.6.0.
+
+---
+
 ## [2.5.0] — Auth Completion
 
 ### Added

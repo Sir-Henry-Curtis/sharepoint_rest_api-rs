@@ -800,6 +800,114 @@ pub struct DeleteTermParams {
     pub term_id: String,
 }
 
+// M22 — Deep Taxonomy params
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchTermsParams {
+    #[schemars(description = "Label text to search for (partial match supported on most SP versions)")]
+    pub label: String,
+    #[schemars(description = "Restrict search to a specific term set GUID (optional)")]
+    pub set_id: Option<String>,
+    #[schemars(description = "BCP-47 language tag filter, e.g. 'en-US' (optional)")]
+    pub language_tag: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateTermGroupParams {
+    #[schemars(description = "Display name for the new term group")]
+    pub name: String,
+    #[schemars(description = "Optional description of the group")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateTermGroupParams {
+    #[schemars(description = "GUID of the term group to update")]
+    pub group_id: String,
+    #[schemars(description = "New display name (omit to leave unchanged)")]
+    pub name: Option<String>,
+    #[schemars(description = "New description (omit to leave unchanged)")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateTermSetParams {
+    #[schemars(description = "GUID of the parent term group")]
+    pub group_id: String,
+    #[schemars(description = "Display name for the new term set")]
+    pub name: String,
+    #[schemars(description = "BCP-47 language tag for the set name, e.g. 'en-US'")]
+    pub language_tag: Option<String>,
+    #[schemars(description = "Optional description")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateTermSetParams {
+    #[schemars(description = "GUID of the term set to update")]
+    pub set_id: String,
+    #[schemars(description = "New description (omit to leave unchanged)")]
+    pub description: Option<String>,
+    #[schemars(description = "Whether the set is open (users can add terms) — omit to leave unchanged")]
+    pub is_open: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetTermParams {
+    #[schemars(description = "Term set GUID")]
+    pub set_id: String,
+    #[schemars(description = "Term GUID to retrieve")]
+    pub term_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateTermParams {
+    #[schemars(description = "Term set GUID")]
+    pub set_id: String,
+    #[schemars(description = "Term GUID to update")]
+    pub term_id: String,
+    #[schemars(description = "Full replacement label array, e.g. [{\"languageTag\":\"en-US\",\"name\":\"NewName\",\"isDefault\":true}]. Omit to leave labels unchanged.")]
+    pub labels: Option<Value>,
+    #[schemars(description = "Full replacement descriptions array, e.g. [{\"languageTag\":\"en-US\",\"description\":\"...\"}]. Omit to leave unchanged.")]
+    pub descriptions: Option<Value>,
+    #[schemars(description = "Set true to deprecate the term (hidden from new assignments); false to re-enable")]
+    pub is_deprecated: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateChildTermParams {
+    #[schemars(description = "Term set GUID")]
+    pub set_id: String,
+    #[schemars(description = "GUID of the parent term")]
+    pub parent_term_id: String,
+    #[schemars(description = "Display label for the new child term")]
+    pub label: String,
+    #[schemars(description = "BCP-47 language tag, e.g. 'en-US'")]
+    pub language_tag: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetTermChildrenParams {
+    #[schemars(description = "Term set GUID")]
+    pub set_id: String,
+    #[schemars(description = "Parent term GUID")]
+    pub term_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateTaxonomyFieldParams {
+    #[schemars(description = "Exact title of the list or library to add the column to")]
+    pub list_title: String,
+    #[schemars(description = "Display name for the new managed metadata column")]
+    pub field_title: String,
+    #[schemars(description = "GUID of the term set to bind this column to")]
+    pub set_id: String,
+    #[schemars(description = "Allow multiple term selections (TaxonomyFieldTypeMulti) — defaults to false")]
+    pub allow_multiple: Option<bool>,
+    #[schemars(description = "Whether the field is required — defaults to false")]
+    pub required: Option<bool>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct UserAccountParam {
     #[schemars(description = "User account name (claims login), e.g. 'i:0#.w|domain\\\\user'")]
@@ -1735,6 +1843,120 @@ impl SharePointServer {
         guard_write!(self);
         let v = try_sp!(self.client.delete_term(&p.set_id, &p.term_id).await);
         ok(v)
+    }
+
+    // ── Taxonomy — M22 additions ──────────────────────────────────────────────
+
+    #[tool(description = "Search for terms by label across the default term store. Optionally restrict to a specific set_id or language_tag. Returns matching term objects with id, labels, and setId. Requires SP 2019+ or SharePoint Online (v2.1 API).")]
+    async fn sp_search_terms(&self, Parameters(p): Parameters<SearchTermsParams>) -> CallToolResult {
+        let results = try_sp!(self.client.search_terms(&p.label, p.set_id.as_deref(), p.language_tag.as_deref()).await);
+        ok_guided(
+            Value::Array(results),
+            "Use each term's id and setId with sp_get_term or sp_get_term_children to explore the hierarchy.",
+            "Report the count of matches and list each term's default label and setId.",
+        )
+    }
+
+    #[tool(description = "Get a single term by its GUID within a term set. Returns the full term object including labels, descriptions, isDeprecated, and customProperties. Requires SP 2019+.")]
+    async fn sp_get_term(&self, Parameters(p): Parameters<GetTermParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_term(&p.set_id, &p.term_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get a single term set by its GUID. Returns displayName, description, isOpen, createdDateTime, and parentGroup info. Requires SP 2019+.")]
+    async fn sp_get_term_set(&self, Parameters(p): Parameters<TermSetIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_term_set(&p.set_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the direct child terms of a term. Use this to walk the hierarchy one level at a time. Returns child term objects with id and labels. Requires SP 2019+.")]
+    async fn sp_get_term_children(&self, Parameters(p): Parameters<GetTermChildrenParams>) -> CallToolResult {
+        let children = try_sp!(self.client.get_term_children(&p.set_id, &p.term_id).await);
+        ok_guided(
+            Value::Array(children),
+            "Call sp_get_term_children again on any child's id to descend further. Use sp_get_term for full details on a specific child.",
+            "Report the count of children and each child's default label.",
+        )
+    }
+
+    #[tool(description = "Create a new term group in the default term store. Requires SP 2019+ or SharePoint Online.")]
+    async fn sp_create_term_group(&self, Parameters(p): Parameters<CreateTermGroupParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_term_group(&p.name, p.description.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "Rename a term group or update its description. Only provide the fields you want to change. Requires SP 2019+.")]
+    async fn sp_update_term_group(&self, Parameters(p): Parameters<UpdateTermGroupParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_term_group(&p.group_id, p.name.as_deref(), p.description.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a term group and all its term sets and terms. This is permanent. Requires SP 2019+.")]
+    async fn sp_delete_term_group(&self, Parameters(p): Parameters<TermGroupIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_term_group(&p.group_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a term set inside a term group. Provide the parent group_id GUID, a display name, and a BCP-47 language tag (default 'en-US'). Requires SP 2019+.")]
+    async fn sp_create_term_set(&self, Parameters(p): Parameters<CreateTermSetParams>) -> CallToolResult {
+        guard_write!(self);
+        let lang = p.language_tag.as_deref().unwrap_or("en-US");
+        let v = try_sp!(self.client.create_term_set(&p.group_id, &p.name, lang, p.description.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update a term set's description or open/closed status. Omit fields you don't want to change. Requires SP 2019+.")]
+    async fn sp_update_term_set(&self, Parameters(p): Parameters<UpdateTermSetParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_term_set(&p.set_id, p.description.as_deref(), p.is_open).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a term set and all its terms. This is permanent. Requires SP 2019+.")]
+    async fn sp_delete_term_set(&self, Parameters(p): Parameters<TermSetIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_term_set(&p.set_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update a term — rename labels, add or change descriptions, or deprecate/re-enable it. Provide labels as a full replacement array: [{\"languageTag\":\"en-US\",\"name\":\"NewName\",\"isDefault\":true}]. Requires SP 2019+.")]
+    async fn sp_update_term(&self, Parameters(p): Parameters<UpdateTermParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_term(
+            &p.set_id, &p.term_id,
+            p.labels.as_ref(), p.descriptions.as_ref(), p.is_deprecated
+        ).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a child term under an existing parent term, building a hierarchical taxonomy. Provide the set_id, parent_term_id, display label, and language_tag (default 'en-US'). Requires SP 2019+.")]
+    async fn sp_create_child_term(&self, Parameters(p): Parameters<CreateChildTermParams>) -> CallToolResult {
+        guard_write!(self);
+        let lang = p.language_tag.as_deref().unwrap_or("en-US");
+        let v = try_sp!(self.client.create_child_term(&p.set_id, &p.parent_term_id, &p.label, lang).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a managed metadata (TaxonomyFieldType) column on a SharePoint list and attempt to wire it to a term set. Works best on SharePoint Online; on-premises may require a follow-up PATCH to fully bind the term store. set_id is the term set GUID. Requires SP 2019+ for automatic term-set wiring; field creation itself works on SP 2013+.")]
+    async fn sp_create_taxonomy_field(&self, Parameters(p): Parameters<CreateTaxonomyFieldParams>) -> CallToolResult {
+        guard_write!(self);
+        let multi = p.allow_multiple.unwrap_or(false);
+        let req = p.required.unwrap_or(false);
+        let v = try_sp!(self.client.create_taxonomy_field(&p.list_title, &p.field_title, &p.set_id, multi, req).await);
+        ok_guided(
+            v,
+            "Verify the field is correctly wired by calling sp_get_list_taxonomy_fields. On SharePoint On-Premises, a manual PATCH to TaxCatchAll may be needed.",
+            "Report the new field's InternalName and TypeAsString. Warn if the response doesn't include TermSetId (indicates wiring may be incomplete).",
+        )
+    }
+
+    #[tool(description = "List all managed metadata columns on a SharePoint list. Returns fields whose TypeAsString is TaxonomyFieldType or TaxonomyFieldTypeMulti. Compatible with SharePoint 2013+.")]
+    async fn sp_get_list_taxonomy_fields(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
+        let fields = try_sp!(self.client.get_list_taxonomy_fields(&p.list_title).await);
+        ok_vec(fields)
     }
 
     // ── User profiles ─────────────────────────────────────────────────────────
