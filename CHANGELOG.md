@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.7.0] — Advanced Content, Pages, and Publishing
+
+### Added
+
+- **`src/client/pages.rs`** — expanded from 4 to 19 client methods covering modern pages, wiki/classic pages, document sets, and content approval:
+  - **Modern page reads**: `get_page` (full metadata including CanvasContent1, PromotedState), `get_page_canvas_content` (parsed JSON), `list_page_web_parts` (extracts webPartData from canvas sections).
+  - **Modern page writes**: `update_page` (PATCH any fields), `update_page_canvas_content` (replace canvas sections).
+  - **Page lifecycle**: `promote_page_as_news` (PromotedState=1), `demote_page_from_news` (PromotedState=0), `copy_page` (duplicate canvas + title into new draft).
+  - **Page comments**: `get_page_comments`, `add_page_comment`, `delete_page_comment` — SP 2019+ / Online.
+  - **Wiki pages**: `create_wiki_page` (AddTemplateFile type 1 + WikiField init), `update_wiki_page` (PATCH WikiField) — all SP versions.
+  - **Classic pages**: `create_web_part_page` (AddTemplateFile type 0) — all SP versions.
+  - **Document sets**: `create_document_set` (folder creation), `get_document_set_contents` (list files in set) — SP 2010+ with Document Set feature.
+  - **Content approval**: `get_content_approval_report` (pending/approved/rejected counts + item lists) — SP 2010+.
+- **19 new MCP tools** (214 → 233): `sp_get_page`, `sp_update_page`, `sp_get_page_canvas_content`, `sp_update_page_canvas_content`, `sp_list_page_web_parts`, `sp_get_page_comments`, `sp_add_page_comment`, `sp_delete_page_comment`, `sp_promote_page_as_news`, `sp_demote_page_from_news`, `sp_copy_page`, `sp_create_wiki_page`, `sp_update_wiki_page`, `sp_create_web_part_page`, `sp_create_document_set`, `sp_get_document_set_contents`, `sp_get_content_approval_report`.
+- **5 new tests** in `pages.rs`: `get_page_returns_item`, `list_page_web_parts_parses_canvas`, `get_page_comments_returns_list`, `get_content_approval_report_returns_counts`, `promote_page_as_news_patches_field`.
+
+### Changed
+
+- `src/client/pages.rs`: existing `get_site_pages`, `create_site_page`, `get_page_liked_by`, `like_page`, `unlike_page` retained unchanged; new methods added alongside them.
+- `src/server.rs`: 10 new param structs added for M23 page operations.
+- Version bumped to 2.7.0.
+
+---
+
 ## [2.6.0] — Deep Taxonomy and Managed Metadata
 
 ### Added

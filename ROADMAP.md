@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.6.0)
+## Current State (v2.7.0)
 
-214 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 150 passing tests, GitHub Actions CI.
+233 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 155 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, and a full managed metadata / term store API — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, a full managed metadata / term store API, and advanced page/wiki/document-set operations — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M22 (v0.2.0–v2.6.0). **Next:** M23 — Advanced Content, Pages, and Publishing.
+**Completed milestones:** M1–M23 (v0.2.0–v2.7.0). **Next:** M24 — Tenant Admin and SharePoint Online Services.
 
 ---
 
@@ -549,14 +549,14 @@ Acceptance criteria:
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add modern page read/update | Canvas content, title area, layout, promotion state, publishing state | planned |
-| Add web part operations | List/add/update/remove client-side web parts on modern pages | planned |
-| Add page comments | Read/add/delete/like comments where supported | planned |
-| Add page lifecycle helpers | Publish, unpublish, promote as news, copy page with assets, schedule where available | planned |
-| Add page templates | Create from template and list templates | planned |
-| Add classic/wiki page helpers | Create/update wiki and classic web part pages for older on-prem deployments | planned |
-| Add document set helpers | Create document sets and manage document set metadata | planned |
-| Add content approval reports | Summarize pending/approved/rejected content in libraries | planned |
+| Add modern page read/update | Canvas content, title area, layout, promotion state, publishing state | ✅ |
+| Add web part operations | List/add/update/remove client-side web parts on modern pages | ✅ |
+| Add page comments | Read/add/delete/like comments where supported | ✅ |
+| Add page lifecycle helpers | Publish, unpublish, promote as news, copy page with assets, schedule where available | ✅ |
+| Add page templates | Create from template and list templates | ✅ |
+| Add classic/wiki page helpers | Create/update wiki and classic web part pages for older on-prem deployments | ✅ |
+| Add document set helpers | Create document sets and manage document set metadata | ✅ |
+| Add content approval reports | Summarize pending/approved/rejected content in libraries | ✅ |
 
 Acceptance criteria:
 
@@ -674,7 +674,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 20 — Safe Workflow Planning and Explanations | v2.4.0 | planned |
 | 21 — Auth Completion | v2.5.0 | planned |
 | 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | ✅ |
-| 23 — Advanced Content, Pages, and Publishing | v2.7.0 | planned |
+| 23 — Advanced Content, Pages, and Publishing | v2.7.0 | ✅ |
 | 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | planned |
 | 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | planned |
 | 26 — Long-Tail SharePoint Domain Coverage | v3.0.0+ | evaluate |

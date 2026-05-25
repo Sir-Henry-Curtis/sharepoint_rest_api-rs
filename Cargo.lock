@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "sharepoint-mcp"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "anyhow",
  "assert-json-diff",

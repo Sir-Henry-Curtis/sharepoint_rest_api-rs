@@ -737,6 +737,96 @@ pub struct CreatePageParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdatePageParams {
+    #[schemars(description = "Integer item ID of the page in the Site Pages library")]
+    pub item_id: u64,
+    #[schemars(description = "JSON object of fields to update, e.g. {\"Title\": \"New Title\", \"PromotedState\": 1}")]
+    pub fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdatePageCanvasParams {
+    #[schemars(description = "Integer item ID of the page in the Site Pages library")]
+    pub item_id: u64,
+    #[schemars(description = "Canvas content as a JSON string (array of section objects from CanvasContent1 field)")]
+    pub canvas_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddPageCommentParams {
+    #[schemars(description = "Integer item ID of the page in the Site Pages library")]
+    pub item_id: u64,
+    #[schemars(description = "Text body of the comment to add")]
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeletePageCommentParams {
+    #[schemars(description = "Integer item ID of the page in the Site Pages library")]
+    pub item_id: u64,
+    #[schemars(description = "Integer ID of the comment to delete")]
+    pub comment_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CopyPageParams {
+    #[schemars(description = "Item ID of the source page to copy")]
+    pub source_item_id: u64,
+    #[schemars(description = "Title for the new copied page")]
+    pub new_title: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateWikiPageParams {
+    #[schemars(description = "Server-relative URL of the target folder, e.g. /sites/mysite/SitePages")]
+    pub folder_server_relative_url: String,
+    #[schemars(description = "Filename including .aspx extension, e.g. MyPage.aspx")]
+    pub page_name: String,
+    #[schemars(description = "Initial HTML body content for the WikiField")]
+    pub html_content: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UpdateWikiPageParams {
+    #[schemars(description = "Display name of the list or library containing the wiki page")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID of the wiki page list item")]
+    pub item_id: u64,
+    #[schemars(description = "New HTML body content for the WikiField")]
+    pub html_content: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateWebPartPageParams {
+    #[schemars(description = "Server-relative URL of the target folder, e.g. /sites/mysite/SitePages")]
+    pub folder_server_relative_url: String,
+    #[schemars(description = "Filename including .aspx extension, e.g. MyWebPartPage.aspx")]
+    pub page_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateDocumentSetParams {
+    #[schemars(description = "Server-relative URL of the parent folder or library root, e.g. /sites/mysite/Documents")]
+    pub parent_folder_url: String,
+    #[schemars(description = "Name of the new document set folder")]
+    pub set_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetDocumentSetContentsParams {
+    #[schemars(description = "Server-relative URL of the document set folder")]
+    pub folder_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ContentApprovalReportParams {
+    #[schemars(description = "Display name of the library to report on")]
+    pub lib_title: String,
+    #[schemars(description = "Maximum number of pending/rejected items to return (default 50)")]
+    pub max_items: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct HubSiteIdParam {
     #[schemars(description = "Hub site GUID (from sp_get_hub_sites)")]
     pub hub_site_id: String,
@@ -2720,6 +2810,125 @@ impl SharePointServer {
     async fn sp_get_page_liked_by(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
         let v = try_sp!(self.client.get_page_liked_by(p.item_id).await);
         ok_vec(v)
+    }
+
+    // ── Pages — M23 additions ─────────────────────────────────────────────────
+
+    #[tool(description = "Get a single modern page by item ID, including CanvasContent1 (web part regions), LayoutWebpartsContent, PageLayoutType, PromotedState, and BannerImageUrl. Requires SP 2019+.")]
+    async fn sp_get_page(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_page(p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update fields on a modern page item. Pass any writable page fields as a JSON object, e.g. {\"Title\": \"New Title\", \"PromotedState\": 1}. Requires SP 2019+.")]
+    async fn sp_update_page(&self, Parameters(p): Parameters<UpdatePageParams>) -> CallToolResult {
+        guard_write!(self);
+        let map = match p.fields.as_object() {
+            Some(m) => m.clone(),
+            None => return sp_err("fields must be a JSON object"),
+        };
+        let v = try_sp!(self.client.update_page(p.item_id, &map).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the CanvasContent1 field of a modern page parsed as JSON (array of section objects containing web part controls). Returns empty array for classic pages. Requires SP 2019+.")]
+    async fn sp_get_page_canvas_content(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_page_canvas_content(p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Replace the CanvasContent1 (canvas sections/web parts) on a modern page. Provide the JSON string for the new canvas. The caller should re-publish after updating. Requires SP 2019+.")]
+    async fn sp_update_page_canvas_content(&self, Parameters(p): Parameters<UpdatePageCanvasParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_page_canvas_content(p.item_id, &p.canvas_json).await);
+        ok(v)
+    }
+
+    #[tool(description = "List all web part descriptors embedded in a modern page's canvas (CanvasContent1). Returns webPartData objects for each control. Returns empty list for classic/wiki pages. Requires SP 2019+.")]
+    async fn sp_list_page_web_parts(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.list_page_web_parts(p.item_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List comments on a modern page item. Requires SP 2019+ or SharePoint Online.")]
+    async fn sp_get_page_comments(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_page_comments(p.item_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Add a text comment to a modern page item. Requires SP 2019+ or SharePoint Online.")]
+    async fn sp_add_page_comment(&self, Parameters(p): Parameters<AddPageCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_page_comment(p.item_id, &p.text).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a comment from a modern page by page item ID and comment ID. Requires SP 2019+ or SharePoint Online.")]
+    async fn sp_delete_page_comment(&self, Parameters(p): Parameters<DeletePageCommentParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_page_comment(p.item_id, p.comment_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Promote a modern page as a news post (sets PromotedState=1). Call sp_publish_file with the page's FileRef afterwards to make the promotion visible. Requires SP 2019+.")]
+    async fn sp_promote_page_as_news(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.promote_page_as_news(p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Demote a news post back to a regular page (sets PromotedState=0). Requires SP 2019+.")]
+    async fn sp_demote_page_from_news(&self, Parameters(p): Parameters<PageItemIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.demote_page_from_news(p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Copy a modern page by duplicating its canvas content into a new page with a new title. The copy is created as a draft; call sp_publish_file to publish it. Requires SP 2019+.")]
+    async fn sp_copy_page(&self, Parameters(p): Parameters<CopyPageParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.copy_page(p.source_item_id, &p.new_title).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a wiki page using AddTemplateFile. Works on all SharePoint versions. Provide the folder's server-relative URL, the page filename (.aspx), and initial HTML content. Call sp_publish_file to publish.")]
+    async fn sp_create_wiki_page(&self, Parameters(p): Parameters<CreateWikiPageParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_wiki_page(&p.folder_server_relative_url, &p.page_name, &p.html_content).await);
+        ok(v)
+    }
+
+    #[tool(description = "Update the HTML body (WikiField) of an existing wiki page by list item ID. Works on all SharePoint versions.")]
+    async fn sp_update_wiki_page(&self, Parameters(p): Parameters<UpdateWikiPageParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.update_wiki_page(&p.list_title, p.item_id, &p.html_content).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a classic web part page using AddTemplateFile (templateFileType=0). Works on all SharePoint versions. Adding web parts to the page requires CSOM or manual edit — REST does not support classic web part CRUD.")]
+    async fn sp_create_web_part_page(&self, Parameters(p): Parameters<CreateWebPartPageParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_web_part_page(&p.folder_server_relative_url, &p.page_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "Create a document set folder in a library. Requires the Document Set content type to be added to the library. Works on SP 2010+ with the Document Set feature activated.")]
+    async fn sp_create_document_set(&self, Parameters(p): Parameters<CreateDocumentSetParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_document_set(&p.parent_folder_url, &p.set_name).await);
+        ok(v)
+    }
+
+    #[tool(description = "List files inside a document set folder by its server-relative URL. Compatible with SP 2010+.")]
+    async fn sp_get_document_set_contents(&self, Parameters(p): Parameters<GetDocumentSetContentsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_document_set_contents(&p.folder_url).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Generate a content approval status report for a library. Returns counts of pending, approved, and rejected items, plus the pending and rejected items themselves for review. Requires content approval enabled on the library. Compatible with SP 2010+.")]
+    async fn sp_get_content_approval_report(&self, Parameters(p): Parameters<ContentApprovalReportParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_content_approval_report(&p.lib_title, p.max_items).await);
+        ok(v)
     }
 
     // ── Hub sites ─────────────────────────────────────────────────────────────
