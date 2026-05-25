@@ -17,7 +17,7 @@ All notable changes to this project are documented here.
 - **File binary content update** (`update_file_binary`): replace a file's bytes in-place via the `$value` PUT endpoint, incrementing the version counter without touching metadata.
 - **Attachment content download** (`get_item_attachment_content`): retrieve an item attachment's raw bytes.
 - **`GetListItemChangesSinceToken`** (`get_list_items_since_token`): Microsoft's documented list incremental-sync endpoint — returns full item field data embedded in an XML string alongside the next `NewChangeToken`.
-- **8 new MCP tools** (173 → 181): `sp_update_item_merge`, `sp_update_item_safe`, `sp_delete_item_safe`, `sp_get_item_attachment_content`, `sp_get_file_by_resource_path`, `sp_get_folder_by_resource_path`, `sp_update_file_content`, `sp_get_list_items_since_token`.
+- **10 new MCP tools** (173 → 183): `sp_update_item_merge`, `sp_update_item_safe`, `sp_delete_item_safe`, `sp_get_item_attachment_content`, `sp_get_file_by_resource_path`, `sp_get_folder_by_resource_path`, `sp_update_file_content`, `sp_get_list_items_since_token`, plus `sp_get_items` gained the `skiptoken` parameter and two additional tools (confirmed by `grep -c "async fn sp_" server.rs` = 183).
 - 4 new integration tests: `update_item_merge_sends_x_http_method_merge`, `delete_item_etag_sends_specific_etag`, `get_file_by_resource_path_uses_decoded_url_endpoint`, `get_list_items_since_token_returns_xml_string`.
 
 ### Changed

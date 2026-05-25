@@ -1,6 +1,6 @@
 # sharepoint-mcp
 
-A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 175 tools to any AI assistant.
+A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 183 tools to any AI assistant.
 
 ---
 
@@ -144,19 +144,21 @@ Blocked operations (93 tools): all create/update/delete/recycle/share/admin oper
 
 ## Tool index
 
-The MCP server currently exposes 175 `sp_*` tools. The surface is intentionally grouped around SharePoint workflows rather than around every raw REST type.
+The MCP server currently exposes 183 `sp_*` tools. The surface is intentionally grouped around SharePoint workflows rather than around every raw REST type.
 
 | Area | Examples |
 |------|----------|
 | Webs and site metadata | `sp_get_web`, `sp_get_webs`, `sp_create_web`, `sp_update_web`, `sp_get_site_properties`, `sp_get_regional_settings` |
 | Lists, fields, content types, and views | `sp_get_lists`, `sp_create_list`, `sp_get_list_fields`, `sp_create_field_from_xml`, `sp_get_list_content_types`, `sp_add_list_ct_field_link`, `sp_get_list_views` |
-| List items and attachments | `sp_get_items`, `sp_get_all_items`, `sp_get_items_by_caml`, `sp_render_list_data`, `sp_get_item_versions`, `sp_restore_item_version`, `sp_add_item_attachment` |
-| Files and folders | `sp_get_file`, `sp_get_file_content`, `sp_upload_file`, `sp_upload_file_chunked`, `sp_get_folder_files_recursive`, `sp_publish_file`, `sp_approve_file`, `sp_recycle_file`, `sp_get_wopi_frame_url` |
+| List items and attachments | `sp_get_items`, `sp_get_all_items`, `sp_get_items_by_caml`, `sp_render_list_data`, `sp_get_item_versions`, `sp_restore_item_version`, `sp_add_item_attachment`, `sp_get_item_attachment_content` |
+| ETag-safe and compatibility writes | `sp_update_item_safe` (ETag-checked), `sp_delete_item_safe` (ETag-checked), `sp_update_item_merge` (MERGE override for SP 2010/2013) |
+| Files and folders | `sp_get_file`, `sp_get_file_content`, `sp_upload_file`, `sp_upload_file_chunked`, `sp_get_folder_files_recursive`, `sp_publish_file`, `sp_approve_file`, `sp_recycle_file`, `sp_update_file_content`, `sp_get_wopi_frame_url` |
+| ResourcePath APIs (special filenames) | `sp_get_file_by_resource_path`, `sp_get_folder_by_resource_path` — for names containing `%` or `#` |
 | Users, groups, and profiles | `sp_get_current_user`, `sp_get_site_users`, `sp_ensure_user`, `sp_get_site_groups`, `sp_search_principals`, `sp_get_my_profile`, `sp_get_user_profile` |
 | Permissions and sharing | `sp_get_role_definitions`, `sp_create_role_definition`, `sp_get_user_effective_permissions`, `sp_break_item_inheritance`, `sp_create_sharing_link`, `sp_share_object`, `sp_unshare_object` |
 | Search and discovery | `sp_search`, `sp_search_post`, `sp_search_people`, `sp_suggest`, `sp_get_query_suggestions`, normalized search results |
 | Managed metadata | `sp_get_term_store_groups`, `sp_get_term_sets`, `sp_get_terms`, `sp_create_term`, `sp_delete_term` |
-| Change tracking and automation | `sp_get_web_changes`, `sp_get_list_changes`, `sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_get_alerts`, `sp_add_event_receiver` |
+| Change tracking and sync | `sp_get_web_changes`, `sp_get_list_changes`, `sp_get_list_items_since_token`, `sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_get_alerts`, `sp_add_event_receiver` |
 | Site operations | `sp_get_recycle_bin`, `sp_restore_recycle_bin_items`, `sp_get_web_features`, `sp_activate_site_feature`, `sp_get_site_pages`, `sp_create_site_page`, `sp_get_hub_sites`, `sp_apply_site_design` |
 | Navigation and branding | `sp_get_top_nav_nodes`, `sp_add_quick_launch_node`, `sp_update_nav_node`, `sp_apply_web_theme`, `sp_set_site_logo` |
 | Raw/debug escape hatches | `sp_get_digest`, `sp_raw_get`, `sp_raw_post` |
@@ -180,15 +182,15 @@ This project follows the same REST model: requests target `/_api/site`, `/_api/w
 | Files and folders | Strong for standard paths: folder/file metadata, upload, download, checkout/checkin, copy/move, versions, publish/approve, recycle, recursive listing, and chunked upload are covered. |
 | Permissions | Strong: role definitions, role assignments, inheritance break/reset, item/list/web permissions, and sharing helpers are covered. |
 | Search REST | Strong: GET search, POST search, people search, suggestions, refiners, selected properties, source IDs, and normalized rows are covered. |
-| OData query operations | Good: `$select`, `$filter`, `$expand`, `$orderby`, `$top`, and auto-pagination are supported. `$skiptoken` should become first-class because Microsoft documents `$skip` as unreliable for SharePoint list items. |
-| Synchronization | Partial: `SP.ChangeQuery`-based web/list changes are wrapped, but `GetListItemChangesSinceToken` is not yet modeled. |
+| OData query operations | Strong: `$select`, `$filter`, `$expand`, `$orderby`, `$top`, `$skip`, `$skiptoken` (opaque continuation token), and auto-pagination via `__next` links are all supported. |
+| Synchronization | Good: `SP.ChangeQuery`-based web/list changes (`sp_get_web_changes`, `sp_get_list_changes`) and Microsoft’s `GetListItemChangesSinceToken` endpoint (`sp_get_list_items_since_token`) are both wrapped. |
 | Batch requests | Gap: `/_api/$batch` multipart requests are not implemented yet. |
-| ETag and update semantics | Gap: updates currently favor simple overwrite behavior. Microsoft documents ETags and `POST` + `X-HTTP-Method: MERGE/DELETE`; first-class ETag-aware APIs and MERGE compatibility helpers remain roadmap work. |
-| ResourcePath special-character support | Gap: Microsoft recommends ResourcePath APIs for file/folder names containing `%` or `#`; current wrappers primarily use server-relative URL endpoints. |
-| Exact file and attachment update endpoints | Partial: create, download, and delete are covered; explicit `$value` update wrappers for files and attachments remain roadmap work. |
+| ETag and update semantics | Good: unconditional overwrite writes (`IF-MATCH: *`) are the default for agent-friendly workflows; ETag-checked variants (`sp_update_item_safe`, `sp_delete_item_safe`) and MERGE/DELETE HTTP method overrides for on-prem compat (`sp_update_item_merge`, `delete_override`) are also available. |
+| ResourcePath special-character support | Good: `sp_get_file_by_resource_path` and `sp_get_folder_by_resource_path` use `GetByServerRelativePath(decodedUrl=’...’)` for file names containing `%` or `#`. Standard URL-encoded wrappers remain for common cases. |
+| File and attachment update endpoints | Good: `sp_update_file_content` updates file bytes via `$value` PUT; `sp_get_item_attachment_content` downloads attachment bytes. Attachment `$value` update is deferred. |
 | Add-in-specific cross-domain APIs | Out of scope: `SP.AppContextSite`, `SP.RequestExecutor`, add-in manifests, and browser-hosted add-in packaging are not goals for this Rust client/MCP server. |
 
-Practical takeaway: for normal SharePoint automation this crate is already close to Microsoft’s documented REST workflows. The remaining Microsoft-doc gaps are mostly protocol-completeness and compatibility work: batching, ETags, MERGE/DELETE method overrides, `$skiptoken`, ResourcePath, and the legacy sync endpoint. These gaps are tracked in the roadmap under Microsoft REST protocol alignment and advanced batch/bulk operations.
+Practical takeaway: for normal SharePoint automation this crate covers Microsoft’s documented REST workflows closely. The remaining gaps are batching (`/_api/$batch`), some advanced auth flows (certificate, device-code), and obscure Online-only administration domains. These are tracked in the roadmap.
 
 ---
 
@@ -216,7 +218,7 @@ The crate exposes a `sharepoint_mcp` library that can be used in your own Rust a
 
 ```toml
 # Full library + MCP server (default)
-sharepoint-mcp = { version = "1.8", git = "..." }
+sharepoint-mcp = { version = "1.9", git = "..." }
 
 # Library only — no MCP overhead
 sharepoint-mcp = { version = "1.8", git = "...", default-features = false }
@@ -261,7 +263,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         top: Some(50),
         skip: None,
         expand: None,
+        skiptoken: None,
     }).await?;
+
+    // Or use the fluent builder (auto-paging variant)
+    let all_items = client
+        .list_query("Tasks")
+        .filter("Status eq 'Active'")
+        .select("ID,Title,Status,DueDate")
+        .execute_all()
+        .await?;
 
     // Upload a file
     let data = std::fs::read("report.pdf")?;
@@ -300,22 +311,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `SharePointClient::new(config)` | Build the HTTP client |
 | `client.get_lists()` | All lists |
 | `client.get_list(title)` / `get_list_by_id(guid)` | List metadata |
-| `client.get_items(title, ItemQuery)` | OData item query |
-| `client.get_all_items(title, ItemQuery)` | Auto-paged OData item query |
-| `client.list_query(title)` | Fluent list item query builder |
+| `client.get_items(title, ItemQuery)` | OData item query (single page) |
+| `client.get_all_items(title, ItemQuery)` | Auto-paged OData query — follows `__next` links |
+| `client.list_query(title)` | Fluent builder: `.filter().select().top().execute()` / `.execute_all()` |
 | `client.get_items_by_caml(title, CamlQuery)` | CAML list item query |
 | `client.get_item(title, id)` | Single item |
 | `client.create_item(title, fields)` | Create item (auto-fills `__metadata.type`) |
-| `client.update_item(title, id, fields)` | Update item |
-| `client.delete_item(title, id)` | Delete item |
+| `client.update_item(title, id, fields)` | Update item (unconditional overwrite) |
+| `client.update_item_etag(title, id, etag, fields)` | ETag-checked update (412 on conflict) |
+| `client.update_item_merge(title, id, fields)` | MERGE override for SP 2010/2013 compat |
+| `client.delete_item(title, id)` | Delete item (unconditional) |
+| `client.delete_item_etag(title, id, etag)` | ETag-checked delete (412 on conflict) |
 | `client.get_file(url)` / `get_file_content(url)` | File metadata / base64 content |
+| `client.get_file_by_resource_path(decoded_url)` | File metadata for names with `%` / `#` |
+| `client.update_file_binary(url, bytes)` | Replace file bytes via `$value` PUT |
+| `client.get_item_attachment_content(title, id, name)` | Download attachment bytes |
 | `client.upload_file(folder, name, bytes, overwrite)` | Upload file |
 | `client.upload_file_chunked(folder, name, bytes, overwrite, chunk_size)` | Chunked large-file upload |
+| `client.parallel_get(paths)` | Concurrent GETs via `tokio::spawn` |
+| `client.get_list_items_since_token(title, token, limit)` | `GetListItemChangesSinceToken` incremental sync |
 | `client.search(SearchQuery)` | KQL search |
 | `client.search_post(SearchQuery)` | POST-based KQL search for large queries |
 | `client.search_people(query, row_limit)` | People search |
 | `client.get_term_store_groups()` | Managed metadata term groups |
 | `SpError` / `SpResult<T>` | Error type and result alias |
+| `SpWeb`, `SpList`, `SpListItem`, `SpFile`, `SpUser`, `SpGroup` | Typed model structs for `serde_json::from_value` |
 
 For the complete surface area see the client submodules: alerts, changes, events, features, files, hub sites, items, lists, navigation, pages, permissions, profiles, recycle bin, search, sharing, sites, taxonomy, users, and views.
 
@@ -347,7 +367,7 @@ Pre-built images are published to the GitHub Container Registry on every push to
 
 ```bash
 docker pull ghcr.io/<owner>/sharepoint-mcp:latest
-docker pull ghcr.io/<owner>/sharepoint-mcp:v1.8.0
+docker pull ghcr.io/<owner>/sharepoint-mcp:v1.9.0
 ```
 
 Replace `<owner>` with the GitHub organisation or user that owns the repository.
