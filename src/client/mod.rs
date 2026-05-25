@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod alerts;
 pub mod cards;
 pub mod changes;
@@ -333,6 +334,57 @@ impl SharePointClient {
              Add features = [\"cert-auth\"] to your dependency declaration \
              (or remove default-features = false).",
         ))
+    }
+
+    // ── Admin URL helpers ──────────────────────────────────────────────────────
+
+    /// Build the admin-site API URL for the given path.
+    ///
+    /// For SPO sites (`*.sharepoint.com`) this derives the corresponding
+    /// `{tenant}-admin.sharepoint.com/_api{path}` URL. For on-premises or
+    /// already-admin URLs it falls back to the configured `site_url/_api`.
+    pub(crate) fn admin_api(&self, path: &str) -> String {
+        let base = if let Ok(url) = url::Url::parse(&self.config.site_url) {
+            if let Some(host) = url.host_str() {
+                if host.ends_with(".sharepoint.com") && !host.contains("-admin.") {
+                    let tenant = host.trim_end_matches(".sharepoint.com");
+                    format!("https://{}-admin.sharepoint.com/_api", tenant)
+                } else {
+                    self.config.api_url()
+                }
+            } else {
+                self.config.api_url()
+            }
+        } else {
+            self.config.api_url()
+        };
+        format!("{}{}", base, path)
+    }
+
+    /// GET against the tenant admin site URL.
+    pub(crate) async fn admin_get(&self, path: &str) -> SpResult<Value> {
+        let url = self.admin_api(path);
+        self.audit("GET (admin)", &url);
+        let rb = self.http.get(&url).header(header::ACCEPT, ACCEPT_JSON);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
+    }
+
+    /// POST against the tenant admin site URL with X-RequestDigest from the
+    /// configured site (or "0x" if unavailable — SPO bearer auth ignores it).
+    pub(crate) async fn admin_post(&self, path: &str, body: &Value) -> SpResult<Value> {
+        let url = self.admin_api(path);
+        self.audit("POST (admin)", &url);
+        let digest = self.request_digest().await.unwrap_or_else(|_| "0x".to_string());
+        let rb = self
+            .http
+            .post(&url)
+            .header(header::ACCEPT, ACCEPT_JSON)
+            .header(header::CONTENT_TYPE, CONTENT_JSON)
+            .header("X-RequestDigest", digest)
+            .json(body);
+        let rb = self.apply_auth(rb).await?;
+        self.send_and_parse(rb).await
     }
 
     pub async fn get(&self, path: &str) -> SpResult<Value> {

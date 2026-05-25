@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.8.0] — Tenant Admin and SharePoint Online Services
+
+### Added
+
+- **`src/client/admin.rs`** — new module with 14 client methods for SPO tenant admin and site-level governance:
+  - **Site management** (SPO only): `create_modern_site` (team/communication/group sites via `SPSiteManager/Create`), `list_deleted_sites`, `restore_deleted_site`, `permanently_delete_site`.
+  - **Tenant settings** (SPO only): `get_tenant_properties` (full admin tenant object), `get_tenant_sharing_settings` (key policy fields extracted).
+  - **App catalog**: `list_tenant_apps`, `get_tenant_app`, `deploy_tenant_app` (with `skip_feature_deployment`), `retract_tenant_app`.
+  - **Themes**: `get_tenant_theme_options`, `apply_theme_to_site`.
+  - **CDN** (SPO only): `get_cdn_origins`, `add_cdn_origin`.
+  - **External users** (SPO only): `get_external_users` (paginated, filterable), `remove_external_users`.
+  - **Storage/reports**: `get_site_storage_metrics`, `get_site_governance_report`.
+- **Admin URL routing**: `admin_api()`, `admin_get()`, `admin_post()` helpers on `SharePointClient` — automatically derive the `{tenant}-admin.sharepoint.com/_api` URL for SPO; fall back to the configured `site_url` for on-premises.
+- **16 new MCP tools** (233 → 249): `sp_create_modern_site`, `sp_list_deleted_sites`, `sp_restore_deleted_site`, `sp_permanently_delete_site`, `sp_get_tenant_properties`, `sp_get_tenant_sharing_settings`, `sp_list_tenant_apps`, `sp_get_tenant_app`, `sp_deploy_tenant_app`, `sp_retract_tenant_app`, `sp_get_tenant_theme_options`, `sp_apply_theme_to_site`, `sp_get_cdn_origins`, `sp_add_cdn_origin`, `sp_get_external_users`, `sp_remove_external_users`, `sp_get_site_storage_metrics`, `sp_get_site_governance_report`.
+- **6 new tests** in `admin.rs`: `list_tenant_apps_returns_vec`, `get_tenant_app_returns_item`, `get_tenant_theme_options_returns_value`, `get_site_storage_metrics_returns_value`, `admin_api_derives_admin_url_for_spo`, `admin_api_falls_back_for_on_prem`.
+
+### Changed
+
+- `src/client/mod.rs`: added `pub(crate) admin_api()`, `admin_get()`, `admin_post()` helpers; added `pub mod admin`.
+- `src/server.rs`: 10 new param structs for M24 admin operations.
+- Version bumped to 2.8.0.
+
+---
+
 ## [2.7.0] — Advanced Content, Pages, and Publishing
 
 ### Added

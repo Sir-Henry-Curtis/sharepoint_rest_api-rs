@@ -853,6 +853,76 @@ pub struct SetSiteLogoParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateModernSiteParams {
+    #[schemars(description = "Display title for the new site")]
+    pub title: String,
+    #[schemars(description = "Full URL for the new site, e.g. https://contoso.sharepoint.com/sites/mysite")]
+    pub url: String,
+    #[schemars(description = "Site template: 'STS#3' (Team site), 'SITEPAGEPUBLISHING#0' (Communication site), 'GROUP#0' (Team site with M365 group)")]
+    pub web_template: String,
+    #[schemars(description = "Optional site description")]
+    pub description: Option<String>,
+    #[schemars(description = "Language code (default 1033 = English)")]
+    pub lcid: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeletedSiteUrlParam {
+    #[schemars(description = "Full URL of the deleted site as shown in sp_list_deleted_sites")]
+    pub deleted_site_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TenantAppIdParam {
+    #[schemars(description = "App GUID from sp_list_tenant_apps or sp_get_tenant_app")]
+    pub app_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeployTenantAppParams {
+    #[schemars(description = "App GUID from sp_list_tenant_apps")]
+    pub app_id: String,
+    #[schemars(description = "When true, deploy tenant-wide without per-site install (default false)")]
+    pub skip_feature_deployment: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ApplyThemeToSiteParams {
+    #[schemars(description = "Theme package as a JSON string (palette + fonts). Obtain from sp_get_tenant_theme_options.")]
+    pub theme_package_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetCdnOriginsParams {
+    #[schemars(description = "CDN type: 0 = Public, 1 = Private")]
+    pub cdn_type: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddCdnOriginParams {
+    #[schemars(description = "CDN type: 0 = Public, 1 = Private")]
+    pub cdn_type: u32,
+    #[schemars(description = "Server-relative path pattern for the origin, e.g. '*/masterpage'")]
+    pub origin_url: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetExternalUsersParams {
+    #[schemars(description = "Number of users per page (max 50, default 50)")]
+    pub page_size: Option<u32>,
+    #[schemars(description = "Zero-based page offset for pagination")]
+    pub position: Option<u32>,
+    #[schemars(description = "Optional partial email or display name filter")]
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoveExternalUsersParams {
+    #[schemars(description = "List of UniqueId values from sp_get_external_users to remove")]
+    pub unique_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuerySuggestionsParams {
     #[schemars(description = "Partial query string to get completions for")]
     pub query: String,
@@ -2928,6 +2998,124 @@ impl SharePointServer {
     #[tool(description = "Generate a content approval status report for a library. Returns counts of pending, approved, and rejected items, plus the pending and rejected items themselves for review. Requires content approval enabled on the library. Compatible with SP 2010+.")]
     async fn sp_get_content_approval_report(&self, Parameters(p): Parameters<ContentApprovalReportParams>) -> CallToolResult {
         let v = try_sp!(self.client.get_content_approval_report(&p.lib_title, p.max_items).await);
+        ok(v)
+    }
+
+    // ── Tenant admin — M24 (SharePoint Online only) ───────────────────────────
+
+    #[tool(description = "[SharePoint Online only] Create a modern site collection. web_template: 'STS#3'=Team site, 'SITEPAGEPUBLISHING#0'=Communication site, 'GROUP#0'=Team site with M365 group. Routes to the tenant admin site. Requires Sites.FullControl.All.")]
+    async fn sp_create_modern_site(&self, Parameters(p): Parameters<CreateModernSiteParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.create_modern_site(&p.title, &p.url, &p.web_template, p.description.as_deref(), p.lcid).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] List deleted site collections in the tenant recycle bin. Routes to the tenant admin site.")]
+    async fn sp_list_deleted_sites(&self) -> CallToolResult {
+        let v = try_sp!(self.client.list_deleted_sites().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Restore a deleted site collection from the tenant recycle bin by its full URL. Routes to the tenant admin site.")]
+    async fn sp_restore_deleted_site(&self, Parameters(p): Parameters<DeletedSiteUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.restore_deleted_site(&p.deleted_site_url).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Permanently delete a site from the tenant recycle bin. IRREVERSIBLE — the site cannot be recovered after this operation. Routes to the tenant admin site.")]
+    async fn sp_permanently_delete_site(&self, Parameters(p): Parameters<DeletedSiteUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.permanently_delete_site(&p.deleted_site_url).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Get tenant-level properties including storage quota, sharing settings, and governance policy. Routes to the tenant admin site. Requires tenant admin.")]
+    async fn sp_get_tenant_properties(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_tenant_properties().await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Get a concise summary of the tenant's external sharing, link type, and governance settings extracted from tenant properties.")]
+    async fn sp_get_tenant_sharing_settings(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_tenant_sharing_settings().await);
+        ok(v)
+    }
+
+    #[tool(description = "List all apps available in the tenant app catalog. Returns Title, AppId, Deployed, and AppCatalogVersion for each app. Works from any SPO site with app catalog access.")]
+    async fn sp_list_tenant_apps(&self) -> CallToolResult {
+        let v = try_sp!(self.client.list_tenant_apps().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Get details for a specific app in the tenant app catalog by its GUID (from sp_list_tenant_apps).")]
+    async fn sp_get_tenant_app(&self, Parameters(p): Parameters<TenantAppIdParam>) -> CallToolResult {
+        let v = try_sp!(self.client.get_tenant_app(&p.app_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Deploy an app from the tenant app catalog. Set skip_feature_deployment=true to enable the app tenant-wide without per-site install. [SharePoint Online]")]
+    async fn sp_deploy_tenant_app(&self, Parameters(p): Parameters<DeployTenantAppParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.deploy_tenant_app(&p.app_id, p.skip_feature_deployment.unwrap_or(false)).await);
+        ok(v)
+    }
+
+    #[tool(description = "Retract a deployed app from the tenant app catalog. The app remains in the catalog but is no longer available to sites. [SharePoint Online]")]
+    async fn sp_retract_tenant_app(&self, Parameters(p): Parameters<TenantAppIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.retract_tenant_app(&p.app_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get tenant theming options including the active theme package and list of available themes. [SharePoint Online]")]
+    async fn sp_get_tenant_theme_options(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_tenant_theme_options().await);
+        ok(v)
+    }
+
+    #[tool(description = "Apply a theme to the current site. Provide the theme package JSON string (palette + fonts) obtained from sp_get_tenant_theme_options. [SharePoint Online]")]
+    async fn sp_apply_theme_to_site(&self, Parameters(p): Parameters<ApplyThemeToSiteParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.apply_theme_to_site(&p.theme_package_json).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Get CDN origins for the tenant. cdn_type: 0=Public CDN, 1=Private CDN. Routes to the tenant admin site.")]
+    async fn sp_get_cdn_origins(&self, Parameters(p): Parameters<GetCdnOriginsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_cdn_origins(p.cdn_type).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Add a CDN origin to the tenant. cdn_type: 0=Public, 1=Private. origin_url is a server-relative path pattern, e.g. '*/masterpage'. Routes to the tenant admin site.")]
+    async fn sp_add_cdn_origin(&self, Parameters(p): Parameters<AddCdnOriginParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_cdn_origin(p.cdn_type, &p.origin_url).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] List external (guest) users in the tenant. Supports pagination via page_size and position, and partial name/email filter. Routes to the tenant admin site.")]
+    async fn sp_get_external_users(&self, Parameters(p): Parameters<GetExternalUsersParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_external_users(p.page_size, p.position, p.filter.as_deref()).await);
+        ok(v)
+    }
+
+    #[tool(description = "[SharePoint Online only] Remove external users from the tenant by their UniqueId values (from sp_get_external_users). This removes their access to all tenant resources.")]
+    async fn sp_remove_external_users(&self, Parameters(p): Parameters<RemoveExternalUsersParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.remove_external_users(p.unique_ids).await);
+        ok(v)
+    }
+
+    #[tool(description = "Get storage usage metrics for the current site collection: Used, Allocated, and UsageWarningLevel in bytes. Compatible with SP 2016+ and SharePoint Online.")]
+    async fn sp_get_site_storage_metrics(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_storage_metrics().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get a site-level governance snapshot combining storage metrics and site properties. For external user counts use sp_get_external_users (SPO). For content approval queues use sp_get_content_approval_report.")]
+    async fn sp_get_site_governance_report(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_governance_report().await);
         ok(v)
     }
 
