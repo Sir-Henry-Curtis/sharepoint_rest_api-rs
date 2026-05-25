@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.4.0] — Safe Workflow Planning and Explanations
+
+### Added
+
+- **`src/client/planner.rs`**: new module providing schema-aware planning, validation, permission inspection, and content health tools.
+  - `FieldSchema` / `ListSchema` — structured field metadata with type name, choices, lookup info, required flag, read-only flag, and a plain-English value hint. `ListSchema.to_json(include_read_only)` separates writable fields from system/computed fields.
+  - `ValidationResult` / `ValidationIssue` — client-side validation of a proposed field payload. Checks choice membership, boolean type, required-but-null, read-only field writes, and (on create) missing required fields.
+  - `ItemUpdatePreview` / `FieldDiff` — before/after diff for a proposed item update with risk assessment (LOW / MEDIUM / HIGH) and a `confirmation_text` the agent can show to the user before applying.
+  - `PermissionSummary` / `RoleAssignment` — full role assignment listing for a list or the site web: principal name, login, type (User / SecurityGroup / SharePointGroup), and role names.
+  - `AccessExplanation` — decoded effective base permissions for a specific login, with convenience flags `can_read`, `can_write`, `can_delete`, `can_manage` and a plain-English `note`.
+  - `ChangesDigest` / `ChangeEntry` — change log summary: total count plus per-type counts (adds, updates, deletes, other), most recent entries with timestamps and item IDs, and the last change token for incremental polling.
+  - `decode_base_permissions(high, low)` — decodes SharePoint's 64-bit `High`/`Low` base-permission mask into 34 named permission strings.
+  - `SYSTEM_INTERNAL_NAMES` constant — list of 27 system field names treated as read-only regardless of `ReadOnlyField`.
+- **Client methods on `SharePointClient`**: `describe_list`, `validate_item_fields`, `preview_item_update`, `get_permission_summary`, `explain_access`, `get_changes_digest`, `stale_content_report`.
+- **7 new MCP tools** (193 → 200): `sp_describe_list_for_model`, `sp_validate_item_fields`, `sp_preview_item_update`, `sp_permission_summary`, `sp_explain_access`, `sp_changes_digest`, `sp_stale_content_report`.
+- **10 new tests** in `src/client/planner.rs`: `field_type_name_known_values`, `decode_base_permissions_full_mask`, `decode_base_permissions_read_only`, `decode_base_permissions_empty_mask`, `permission_summary_note_levels`, `field_hint_choice`, `field_hint_lookup`, `describe_list_shapes_fields` (wiremock), `validate_item_fields_catches_bad_choice` (wiremock).
+
+### Changed
+
+- `src/client/mod.rs`: added `pub mod planner`.
+- `src/server.rs`: added `DescribeListParams`, `ValidateItemFieldsParams`, `PreviewItemUpdateParams`, `PermissionSummaryParams`, `ExplainAccessParams`, `ChangesDigestParams`, `StaleContentReportParams` parameter structs.
+- Version bumped to 2.4.0.
+
+---
+
 ## [2.3.0] — Model-Ready Content and Search Cards
 
 ### Added

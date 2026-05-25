@@ -1,6 +1,7 @@
 pub mod alerts;
 pub mod cards;
 pub mod changes;
+pub mod planner;
 pub mod events;
 pub mod features;
 pub mod files;

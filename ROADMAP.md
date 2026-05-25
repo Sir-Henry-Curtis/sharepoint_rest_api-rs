@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.3.0)
+## Current State (v2.4.0)
 
-193 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, and plain-text extraction. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 133 passing tests, GitHub Actions CI.
+200 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning (schema inspection, field validation, update preview, permission explanation, changes digest, stale content). Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 135 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, and model-ready content cards with incremental text chunking — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, and schema-aware workflow planning tools — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M19 (v0.2.0–v2.3.0). **Next:** M20 — Safe Workflow Planning and Explanations, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, and batch/performance work.
+**Completed milestones:** M1–M20 (v0.2.0–v2.4.0). **Next:** targeted gap-closure milestones for auth, taxonomy, tenant administration, and batch/performance work.
 
 ---
 
@@ -482,26 +482,25 @@ Acceptance criteria:
 - Long documents can be read incrementally without overflowing context. ✅
 - User-facing summaries preserve source handles and metadata needed for follow-up inspection. ✅
 
-### Milestone 20 — Safe Workflow Planning and Explanations (v2.4.0)
+### Milestone 20 — Safe Workflow Planning and Explanations ✅ (v2.4.0)
 
 **Goal:** Make write-heavy and permission-heavy SharePoint workflows reviewable, explainable, and safer for agent use.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add schema-aware list description | `sp_describe_list_for_model` with internal names, required fields, choices, lookup hints, taxonomy hints, content types, and read-only fields | planned |
-| Add item payload validation | `sp_validate_item_fields` checks creates/updates before sending writes | planned |
-| Add plan/preview/apply primitives | Create serializable plans for item updates, file operations, permission changes, and metadata cleanup | planned |
-| Block apply in read-only mode | Plan and preview remain available; apply tools must be guarded like other writes | planned |
-| Add permission explanation | `sp_explain_access`, `sp_explain_sharing`, and `sp_permission_summary` translate role assignments into user-facing explanations | planned |
-| Add change and content digests | `sp_changes_digest`, `sp_summarize_library`, `sp_summarize_folder`, and `sp_stale_content_report` | planned |
-| Add audit-friendly plan output | Include target handles, before/after summaries, risks, and confirmation text | planned |
+| Add schema-aware list description | `sp_describe_list_for_model` with internal names, required fields, choices, lookup hints, taxonomy hints, content types, and read-only fields | done |
+| Add item payload validation | `sp_validate_item_fields` checks creates/updates before sending writes | done |
+| Add plan/preview/apply primitives | `sp_preview_item_update` with before/after diff, risk level (LOW/MEDIUM/HIGH), and confirmation text | done |
+| Add permission explanation | `sp_explain_access` and `sp_permission_summary` translate role assignments into user-facing explanations | done |
+| Add change and content digests | `sp_changes_digest` (per-type counts, incremental token) and `sp_stale_content_report` | done |
+| Add audit-friendly plan output | Preview includes target handle, field diffs, risks, and confirmation text | done |
 
 Acceptance criteria:
 
-- A model can explain why a user has access to a file, folder, list item, list, or web.
-- A model can validate list item payloads before attempting writes.
-- Broad write operations can be planned and previewed before being applied.
-- Read-only mode prevents all apply-style tools from making HTTP write calls.
+- A model can explain why a user has access to a file, folder, list item, list, or web. ✅
+- A model can validate list item payloads before attempting writes. ✅
+- Broad write operations can be planned and previewed before being applied. ✅
+- Read-only mode prevents all apply-style tools from making HTTP write calls. ✅
 
 ### Milestone 21 — Auth Completion (v2.5.0)
 

@@ -1068,6 +1068,70 @@ pub struct InspectHandleParams {
     pub handle: String,
 }
 
+// M20 — Planning / Explanation params
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DescribeListParams {
+    #[schemars(description = "Exact title of the SharePoint list or library")]
+    pub list_title: String,
+    #[schemars(description = "Include read-only system fields in the output (default false)")]
+    pub include_read_only: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValidateItemFieldsParams {
+    #[schemars(description = "Exact title of the list to validate against")]
+    pub list_title: String,
+    #[schemars(description = "JSON object of field internal-names to proposed values, e.g. {\"Title\":\"My task\",\"Status\":\"Open\"}")]
+    pub fields: Value,
+    #[schemars(description = "Set true to also flag missing required fields (use before sp_create_item)")]
+    pub is_create: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PreviewItemUpdateParams {
+    #[schemars(description = "Exact title of the list")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID to preview the update for")]
+    pub item_id: u64,
+    #[schemars(description = "JSON object of field internal-names to new values")]
+    pub proposed_fields: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PermissionSummaryParams {
+    #[schemars(description = "Exact title of the list/library to inspect. Omit to inspect web-level permissions.")]
+    pub list_title: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExplainAccessParams {
+    #[schemars(description = "Login name of the user, e.g. \"i:0#.w|domain\\\\user\"")]
+    pub login_name: String,
+    #[schemars(description = "Exact title of the list/library. Omit to check web-level access.")]
+    pub list_title: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangesDigestParams {
+    #[schemars(description = "Exact title of the list to inspect")]
+    pub list_title: String,
+    #[schemars(description = "Opaque change token from a previous digest's last_token field (omit for all changes)")]
+    pub since_token: Option<String>,
+    #[schemars(description = "Maximum number of recent change entries to include in the response (default 20)")]
+    pub max: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct StaleContentReportParams {
+    #[schemars(description = "Server-relative URL of the folder or library root, e.g. /sites/mysite/Shared Documents")]
+    pub folder_url: String,
+    #[schemars(description = "Days without modification before a file is considered stale (default 90)")]
+    pub stale_days: Option<u64>,
+    #[schemars(description = "Maximum number of stale files to return, oldest first (default 50)")]
+    pub max_results: Option<usize>,
+}
+
 // ── MCP Tools ─────────────────────────────────────────────────────────────────
 
 #[tool_router(router = tool_router)]
@@ -2891,6 +2955,91 @@ impl SharePointServer {
             v,
             "The data field contains the live SharePoint resource. Use the resource_type to determine which follow-up tools apply.",
             "Report the resource_type and key identifying fields (Title, Id, ServerRelativeUrl as appropriate). Note if the resource was not found.",
+        )
+    }
+
+    // ── Planning and Explanation ──────────────────────────────────────────────
+
+    #[tool(description = "Return a model-friendly schema for a SharePoint list: writable fields with type, required flag, choices, lookup info, and a plain-English value hint. Use this before sp_create_item or sp_update_item to know exactly what fields exist and what values are accepted. Pass include_read_only=true to also see system and computed fields.")]
+    async fn sp_describe_list_for_model(&self, Parameters(p): Parameters<DescribeListParams>) -> CallToolResult {
+        let include_ro = p.include_read_only.unwrap_or(false);
+        let schema = try_sp!(self.client.describe_list(&p.list_title).await);
+        ok_guided(
+            schema.to_json(include_ro),
+            "Pass internal_name keys and hint-compatible values to sp_validate_item_fields before writing. Use sp_preview_item_update for update safety checks.",
+            "Report writable_field_count and list the required fields with their type and hint. Warn if any required field has no default.",
+        )
+    }
+
+    #[tool(description = "Validate a proposed field payload against a list's schema before writing. Returns valid=true/false and a list of issues with severity (error or warning). Errors block a safe write; warnings are advisory. Set is_create=true to also catch missing required fields (use before sp_create_item).")]
+    async fn sp_validate_item_fields(&self, Parameters(p): Parameters<ValidateItemFieldsParams>) -> CallToolResult {
+        let map = match p.fields.as_object() {
+            Some(m) => m.clone(),
+            None => return sp_err("fields must be a JSON object, e.g. {\"Title\": \"My task\"}"),
+        };
+        let is_create = p.is_create.unwrap_or(false);
+        let result = try_sp!(self.client.validate_item_fields(&p.list_title, &map, is_create).await);
+        ok_guided(
+            result.to_json(),
+            "If valid=false, fix all error-severity issues before calling sp_create_item or sp_update_item. Warnings may be ignored for optional fields.",
+            "Report valid, issue_count, and summarise each error. If valid=true, confirm the payload is safe to submit.",
+        )
+    }
+
+    #[tool(description = "Fetch the current state of a list item and compute a before/after diff for proposed field changes. Returns each changed field with old and new values, a list of risks (overwriting non-null values, clearing required fields), a risk level (LOW/MEDIUM/HIGH), and confirmation_text to show the user before applying. Does not write anything.")]
+    async fn sp_preview_item_update(&self, Parameters(p): Parameters<PreviewItemUpdateParams>) -> CallToolResult {
+        let map = match p.proposed_fields.as_object() {
+            Some(m) => m.clone(),
+            None => return sp_err("proposed_fields must be a JSON object"),
+        };
+        let preview = try_sp!(self.client.preview_item_update(&p.list_title, p.item_id, &map).await);
+        ok_guided(
+            preview.to_json(),
+            "Show the user the confirmation_text. If they confirm, call sp_update_item with proposed_fields as the updates payload. If risk is HIGH, summarise the risks clearly.",
+            "Report field_diffs count, risk level, and any non-empty risks. Display the confirmation_text verbatim before asking the user to confirm.",
+        )
+    }
+
+    #[tool(description = "Summarise all role assignments on a SharePoint list, or the site web if list_title is omitted. Returns each principal's display name, login, member type (User/SecurityGroup/SharePointGroup), and role names. Use this to understand who has access before making permission changes.")]
+    async fn sp_permission_summary(&self, Parameters(p): Parameters<PermissionSummaryParams>) -> CallToolResult {
+        let summary = try_sp!(self.client.get_permission_summary(p.list_title.as_deref()).await);
+        ok_guided(
+            summary.to_json(),
+            "Use sp_explain_access with a specific login_name to check one user's effective permissions. Use sp_grant_permission or sp_remove_permission to modify access.",
+            "Report resource_type, resource_title, inherits_permissions, and role_assignment_count. List each principal and their roles.",
+        )
+    }
+
+    #[tool(description = "Decode a user's effective base permissions on the site web or a specific list and return named permission flags plus convenience booleans: can_read, can_write, can_delete, can_manage. Use this before granting or revoking access to understand what a user currently has.")]
+    async fn sp_explain_access(&self, Parameters(p): Parameters<ExplainAccessParams>) -> CallToolResult {
+        let explanation = try_sp!(self.client.explain_access(&p.login_name, p.list_title.as_deref()).await);
+        ok_guided(
+            explanation.to_json(),
+            "If can_write=false and write access is needed, use sp_grant_permission. If can_manage=true, this user can change permissions themselves.",
+            "Report can_read, can_write, can_delete, can_manage, and the note. List the key permission names.",
+        )
+    }
+
+    #[tool(description = "Return a summary of recent changes to a SharePoint list: total count, counts by type (adds/updates/deletes), and the most recent change entries with timestamps and item IDs. Pass since_token from a prior response to see only new changes. Use this to detect stale data, audit recent activity, or decide whether to re-fetch items.")]
+    async fn sp_changes_digest(&self, Parameters(p): Parameters<ChangesDigestParams>) -> CallToolResult {
+        let max = p.max.unwrap_or(20);
+        let digest = try_sp!(self.client.get_changes_digest(&p.list_title, p.since_token.as_deref(), max).await);
+        ok_guided(
+            digest.to_json(),
+            "Save last_token to call sp_changes_digest again later for incremental updates. If total > 0 and you have cached item data, re-fetch any changed item IDs.",
+            "Report total, adds, updates, deletes, and last_token. Highlight if there are recent deletes or a high change volume.",
+        )
+    }
+
+    #[tool(description = "Find files in a folder or document library that have not been modified in stale_days days (default 90). Returns files sorted oldest-first with name, URL, last_modified, days_since_modified, and size_bytes. Use this to identify content that may need reviewing, archiving, or deletion.")]
+    async fn sp_stale_content_report(&self, Parameters(p): Parameters<StaleContentReportParams>) -> CallToolResult {
+        let stale_days = p.stale_days.unwrap_or(90);
+        let max = p.max_results.unwrap_or(50);
+        let files = try_sp!(self.client.stale_content_report(&p.folder_url, stale_days, max).await);
+        ok_guided(
+            Value::Array(files),
+            "For each stale file, use sp_get_file_card to inspect metadata or sp_extract_text to review content. Consider using sp_delete_file or sp_move_file to archive.",
+            "Report the count of stale files found, the oldest file's last_modified date, and total size_bytes. Offer to review or archive the top results.",
         )
     }
 
