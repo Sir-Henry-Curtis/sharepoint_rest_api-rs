@@ -11,6 +11,7 @@ A SharePoint On-Premises and SharePoint Online REST API client for Rust — usab
 - [Authentication](#authentication)
 - [Environment variables](#environment-variables)
 - [Read-only mode](#read-only-mode)
+- [Production and security notes](#production-and-security-notes)
 - [Tool index](#tool-index)
 - [Microsoft SharePoint REST documentation alignment](#microsoft-sharepoint-rest-documentation-alignment)
 - [Python client parity status](#python-client-parity-status)
@@ -119,6 +120,8 @@ Priority order when multiple are set: Bearer → Cookie → Basic → Azure AD.
 | `SHAREPOINT_TIMEOUT_SECS` | no | `30` | HTTP request timeout in seconds. |
 | `SHAREPOINT_READ_ONLY` | no | `false` | See [Read-only mode](#read-only-mode). |
 | `SHAREPOINT_MAX_RETRIES` | no | `3` | Retry attempts on 429/502/503/504 and network errors. Set to `0` to disable. |
+| `SHAREPOINT_MAX_CONCURRENT` | no | `0` (unlimited) | Maximum simultaneous in-flight HTTP requests. Set to e.g. `4` to protect on-premises farms under bulk workloads. |
+| `SHAREPOINT_AUDIT_LOG` | no | `false` | Set to `true` or `1` to log every write operation at INFO level with method, URL, and auth principal. |
 | `MCP_TRANSPORT` | no | `stdio` | Transport mode: `stdio` or `http`. |
 | `MCP_HOST` | no | `0.0.0.0` | Bind host for HTTP transport. |
 | `MCP_PORT` | no | `8080` | Bind port for HTTP transport. |
@@ -142,9 +145,48 @@ Blocked operations (93 tools): all create/update/delete/recycle/share/admin oper
 
 ---
 
+## Production and security notes
+
+### Concurrency and throttling
+
+SharePoint on-premises farms can be sensitive to burst request rates. If you see `503` responses during bulk operations, set `SHAREPOINT_MAX_CONCURRENT=4` (or similar) to limit simultaneous in-flight requests. The client already retries `429`/`503` with exponential back-off and honours the `Retry-After` header — the concurrency cap adds a proactive guard before throttling starts.
+
+### Audit logging
+
+Set `SHAREPOINT_AUDIT_LOG=true` to emit an INFO-level log line for every write operation. The log entry includes the HTTP method, full URL, and auth principal identity (username for Basic auth, client ID for Azure AD, or a mode label for other methods). Use this in compliance-sensitive environments to maintain an audit trail of what was written and by whom.
+
+```bash
+export SHAREPOINT_AUDIT_LOG=true
+export RUST_LOG=sharepoint_mcp=info
+```
+
+### Credentials and secrets
+
+- Never commit credentials to source control. Use environment variables or a secrets manager.
+- The `SHAREPOINT_TLS_INSECURE=true` flag disables certificate verification. Use it only on internal on-premises networks with self-signed certificates, not on internet-facing deployments.
+- Azure AD client secrets should be rotated on a schedule. If a secret expires the client will return a clear error on the next token fetch.
+- Bearer tokens passed via `SHAREPOINT_TOKEN` are static and never refreshed. Rotate them before they expire and restart the server.
+- The `sp_raw_post` tool can call any SharePoint REST endpoint. In production, consider using `SHAREPOINT_READ_ONLY=true` to prevent any writes, or document the use of `sp_raw_post` in your audit trail.
+
+### Read-only mode for agent safety
+
+For agents that should only read and search SharePoint without any risk of modification, set `SHAREPOINT_READ_ONLY=true`. All 97 write tools are blocked at the MCP layer — no HTTP write call is ever made. The server updates its own capability description to inform the connecting model that it is operating in read-only mode.
+
+### Migration from v1.x to v2.x
+
+See [TOOLS.md — Migration Guide](TOOLS.md#migration-guide-v1x--v2x) for the full list of changes. The short summary:
+
+- `SpError` has a new `OData` variant — update exhaustive `match` arms.
+- `Config` struct has two new fields — add `max_concurrent: 0, audit_log: false` to any direct struct literals.
+- All tool names are unchanged. 183 `sp_*` tool names are stable for the v2.x series.
+
+---
+
 ## Tool index
 
-The MCP server currently exposes 183 `sp_*` tools. The surface is intentionally grouped around SharePoint workflows rather than around every raw REST type.
+The MCP server exposes 183 `sp_*` tools. See [TOOLS.md](TOOLS.md) for the complete index including SharePoint version compatibility and read-only status per tool. Tool names are stable for the v2.x release series.
+
+The surface is intentionally grouped around SharePoint workflows rather than every raw REST type.
 
 | Area | Examples |
 |------|----------|
@@ -196,7 +238,7 @@ Practical takeaway: for normal SharePoint automation this crate covers Microsoft
 
 ## Python client parity status
 
-The reference comparison target is `Office365-REST-Python-Client 2.6.2`, limited to SharePoint functionality. This crate is close for common SharePoint automation, but it is not trying to mirror every generated Microsoft 365 model.
+The reference comparison target is `Office365-REST-Python-Client 2.6.2`, limited to SharePoint functionality. This crate is close for common SharePoint automation, but it is not trying to mirror every generated Microsoft 365 model. See [PARITY.md](PARITY.md) for the full domain-by-domain comparison including coverage levels, SP version notes, and deferred gaps.
 
 | Parity area | Status |
 |-------------|--------|
@@ -218,10 +260,10 @@ The crate exposes a `sharepoint_mcp` library that can be used in your own Rust a
 
 ```toml
 # Full library + MCP server (default)
-sharepoint-mcp = { version = "1.9", git = "..." }
+sharepoint-mcp = { version = "2.1", git = "..." }
 
 # Library only — no MCP overhead
-sharepoint-mcp = { version = "1.8", git = "...", default-features = false }
+sharepoint-mcp = { version = "2.1", git = "...", default-features = false }
 ```
 
 ### Basic example
@@ -241,6 +283,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         timeout_secs: 30,
         read_only: false,
         max_retries: 3,
+        max_concurrent: 0,
+        audit_log: false,
     };
 
     let client = SharePointClient::new(config)?;
@@ -367,7 +411,7 @@ Pre-built images are published to the GitHub Container Registry on every push to
 
 ```bash
 docker pull ghcr.io/<owner>/sharepoint-mcp:latest
-docker pull ghcr.io/<owner>/sharepoint-mcp:v1.9.0
+docker pull ghcr.io/<owner>/sharepoint-mcp:v2.1.0
 ```
 
 Replace `<owner>` with the GitHub organisation or user that owns the repository.

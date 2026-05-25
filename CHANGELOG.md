@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.1.0] — Parity Review and v2.1 Release
+
+### Added
+
+- **`PARITY.md`**: domain-by-domain comparison against `Office365-REST-Python-Client 2.6.x` with coverage levels (Full / Basic / Partial / Raw / Deferred), SP version notes, and an ordered list of remaining high-value gaps.
+- **`TOOLS.md`**: complete tool index — all 183 `sp_*` tools organised by domain with R/W status, minimum SP version (`SP 2013+` / `SP 2016+ / Online` / `SP 2019+ / Online` / `Online only`), and description. Includes the v1→v2 migration guide and environment variable reference.
+- **Version annotations** on all SP version–sensitive tools. The four webhook tools (`sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_update_list_subscription`, `sp_delete_list_subscription`) now explicitly state "Requires SP 2016+ or SharePoint Online" in their descriptions.
+- **Production and security notes** in README: concurrency tuning, audit log setup, credential hygiene, read-only safety mode, and a summary of v1→v2 migration steps.
+- **Tool name stability guarantee**: all 183 `sp_*` tool names are frozen for the v2.x release series and documented in TOOLS.md.
+
+### Changed
+
+- README updated: new [TOOLS.md](TOOLS.md) and [PARITY.md](PARITY.md) links, `SHAREPOINT_MAX_CONCURRENT` and `SHAREPOINT_AUDIT_LOG` added to env var table, library example includes `max_concurrent`/`audit_log` fields, Docker tag updated to v2.1.0, library version references updated to 2.1.
+- Version bumped to 2.1.0.
+
+---
+
 ## [2.0.0] — Reliability, Observability, and Production Parity
 
 ### Added

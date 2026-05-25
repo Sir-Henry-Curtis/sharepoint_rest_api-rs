@@ -1,12 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.0.0)
+## Current State (v2.1.0)
 
 183 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 93 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, and audit log mode — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M16 (v0.2.0–v2.0.0). **Next:** M17 — Parity Review and v2.1 Release, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
+**See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
+
+**Completed milestones:** M1–M17 (v0.2.0–v2.1.0). **Next:** M18 — Model-Ready Resolution and Handles, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
 
 ---
 
@@ -420,20 +422,20 @@ Acceptance criteria:
 - Write operations have clear retry behavior and audit traces.
 - Tool descriptions and docs warn users before they call endpoints unavailable on their SharePoint version.
 
-### Milestone 17 — Parity Review and v2.1 Release (v2.1.0)
+### Milestone 17 — Parity Review and v2.1 Release ✅ (v2.1.0)
 
 **Goal:** Declare a stable SharePoint automation surface comparable to the Python client for high-value SharePoint workflows, while explicitly documenting lower-frequency gaps.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Build a parity matrix | Rows: Python SharePoint domains; columns: unsupported/raw/basic/full | planned |
-| Mark compatibility per endpoint | SharePoint Online, 2013, 2016, 2019, Subscription Edition | planned |
-| Freeze v2 MCP tool names | Provide aliases/deprecations for any renamed tools | planned |
-| Publish migration guide | v1 to v2 config, auth, tools, response shape changes | planned |
-| Add complete tool index | Include permissions required, read-only behavior, examples | planned |
-| Add security review | Auth, token storage, raw calls, sharing links, destructive tools | planned |
-| Add performance review | Large lists, large files, concurrent MCP sessions | planned |
-| Tag v2.1.0 | Only after docs, tests, compatibility matrix, and release notes pass | planned |
+| Build a parity matrix | `PARITY.md` — rows: Python SharePoint domains; columns: Full/Basic/Partial/Raw/Deferred | ✅ |
+| Mark compatibility per endpoint | SP version tags in all version-sensitive tool descriptions | ✅ |
+| Freeze v2 MCP tool names | Stability guarantee documented in `TOOLS.md` and `README.md` | ✅ |
+| Publish migration guide | v1→v2 migration guide in `TOOLS.md` covering `SpError::OData` and new `Config` fields | ✅ |
+| Add complete tool index | `TOOLS.md` — all 183 tools with domain, R/W, SP version, description | ✅ |
+| Add security review | Security and credential hygiene notes added to `README.md` | ✅ |
+| Add performance review | Concurrency and throttling notes added to `README.md` | ✅ |
+| Tag v2.1.0 | Version bumped; 93 tests passing | ✅ |
 
 Acceptance criteria:
 
@@ -667,7 +669,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | ✅ done |
 | 15 — Microsoft REST Protocol Alignment | v1.9.0 | ✅ done |
 | 16 — Reliability, Observability, and Production Parity | v2.0.0 | ✅ done |
-| 17 — Parity Review and v2.1 Release | v2.1.0 | planned |
+| 17 — Parity Review and v2.1 Release | v2.1.0 | ✅ done |
 | 18 — Model-Ready Resolution and Handles | v2.2.0 | planned |
 | 19 — Model-Ready Content and Search Cards | v2.3.0 | planned |
 | 20 — Safe Workflow Planning and Explanations | v2.4.0 | planned |

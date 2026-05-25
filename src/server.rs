@@ -2101,7 +2101,7 @@ impl SharePointServer {
         )
     }
 
-    #[tool(description = "Register a webhook on a list. SharePoint will POST a notification to notification_url when list items change. Requires the list GUID. Max expiration is 180 days from now for SharePoint Online.")]
+    #[tool(description = "Register a webhook on a list. SharePoint will POST a notification to notification_url when list items change. Requires the list GUID. Requires SP 2016+ or SharePoint Online. Max expiration is 180 days for SharePoint Online.")]
     async fn sp_add_list_subscription(&self, Parameters(p): Parameters<AddSubscriptionParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(
@@ -2117,7 +2117,7 @@ impl SharePointServer {
         ok(v)
     }
 
-    #[tool(description = "Renew a webhook subscription by updating its expiration date. Use before the current expiration to avoid losing notifications.")]
+    #[tool(description = "Renew a webhook subscription by updating its expiration date. Use before the current expiration to avoid losing notifications. Requires SP 2016+ or SharePoint Online.")]
     async fn sp_update_list_subscription(&self, Parameters(p): Parameters<UpdateSubscriptionParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(
@@ -2128,7 +2128,7 @@ impl SharePointServer {
         ok(v)
     }
 
-    #[tool(description = "Delete a webhook subscription. SharePoint will stop sending notifications to the registered URL.")]
+    #[tool(description = "Delete a webhook subscription. SharePoint will stop sending notifications to the registered URL. Requires SP 2016+ or SharePoint Online.")]
     async fn sp_delete_list_subscription(&self, Parameters(p): Parameters<SubscriptionIdParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(
