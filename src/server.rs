@@ -373,6 +373,60 @@ pub struct WopiFrameParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct StartUploadSessionParams {
+    #[schemars(description = "Server-relative URL of the destination folder, e.g. /sites/mysite/Documents")]
+    pub folder_url: String,
+    #[schemars(description = "File name including extension")]
+    pub file_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UploadSessionChunkParams {
+    #[schemars(description = "Upload ID from sp_start_upload_session")]
+    pub upload_id: String,
+    #[schemars(description = "Server-relative URL of the in-progress file from sp_start_upload_session")]
+    pub file_url: String,
+    #[schemars(description = "Current byte offset from sp_start_upload_session or previous sp_upload_session_chunk")]
+    pub next_offset: u64,
+    #[schemars(description = "Base64-encoded chunk data (non-final — use sp_finish_upload_session for the last chunk)")]
+    pub chunk_base64: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FinishUploadSessionParams {
+    #[schemars(description = "Upload ID from sp_start_upload_session")]
+    pub upload_id: String,
+    #[schemars(description = "Server-relative URL of the in-progress file")]
+    pub file_url: String,
+    #[schemars(description = "Current byte offset (accumulated total of all prior chunks)")]
+    pub next_offset: u64,
+    #[schemars(description = "Base64-encoded final chunk data")]
+    pub final_chunk_base64: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct BatchExecuteParams {
+    #[schemars(description = "Array of batch operations. Each item: {\"op\": \"get\"|\"post\"|\"patch\"|\"delete\", \"path\": \"/web/...\", \"body\": {...}}. Body is required for post and patch.")]
+    pub operations: Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DownloadFileToPathParams {
+    #[schemars(description = "Server-relative URL of the file to download, e.g. /sites/mysite/Documents/report.docx")]
+    pub file_url: String,
+    #[schemars(description = "Absolute local filesystem path to write the file, e.g. /tmp/report.docx")]
+    pub local_path: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DownloadFolderParams {
+    #[schemars(description = "Server-relative URL of the folder to download recursively")]
+    pub folder_url: String,
+    #[schemars(description = "Absolute local directory path where files will be written, e.g. /tmp/mysite-docs")]
+    pub local_dir: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CamlQueryParams {
     #[schemars(description = "Title of the list to query")]
     pub list_title: String,
@@ -1809,6 +1863,13 @@ impl SharePointServer {
         ok(v)
     }
 
+    #[tool(description = "Delete ALL non-current versions of a file, keeping only the latest. Irreversible — deleted versions cannot be restored. Useful for reclaiming storage after many revisions. Compatible with SP 2013+.")]
+    async fn sp_delete_all_file_versions(&self, Parameters(p): Parameters<ServerRelativeUrlParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_all_file_versions(&p.url).await);
+        ok(v)
+    }
+
     // ── Users ─────────────────────────────────────────────────────────────────
 
     #[tool(description = "Get information about the currently authenticated user, including login name, email, and display name.")]
@@ -2732,6 +2793,105 @@ impl SharePointServer {
                 .await
         );
         ok(v)
+    }
+
+    // ── Batch — M25 ───────────────────────────────────────────────────────────
+
+    #[tool(description = "Execute multiple REST operations in a single batch HTTP request. operations is a JSON array where each item has 'op' ('get'|'post'|'patch'|'delete'), 'path' (relative to /_api), and optional 'body' (JSON object for post/patch). Returns one result per operation with status, body, and ok flag. Faster than individual calls for 3+ operations. SP 2013+.")]
+    async fn sp_execute_batch(&self, Parameters(p): Parameters<BatchExecuteParams>) -> CallToolResult {
+        use crate::client::batch::{BatchOp, BatchBuilder};
+        let arr = match p.operations.as_array() {
+            Some(a) => a.clone(),
+            None => return sp_err("operations must be a JSON array"),
+        };
+        let mut builder = BatchBuilder::new();
+        for item in &arr {
+            let op_str = item["op"].as_str().unwrap_or("get");
+            let path = match item["path"].as_str() {
+                Some(p) => p.to_string(),
+                None => return sp_err("each operation must have a 'path' field"),
+            };
+            let body = item.get("body").cloned().unwrap_or(Value::Null);
+            builder = match op_str {
+                "get" => builder.get(path),
+                "post" => builder.post(path, body),
+                "patch" => builder.patch(path, body),
+                "delete" => builder.delete(path),
+                other => return sp_err(format!("unknown op '{}'; use get/post/patch/delete", other)),
+            };
+        }
+        let results = try_sp!(self.client.execute_batch(builder.build()).await);
+        let out: Vec<Value> = results
+            .into_iter()
+            .map(|r| json!({ "index": r.index, "status": r.status, "ok": r.ok, "body": r.body }))
+            .collect();
+        ok(Value::Array(out))
+    }
+
+    // ── Upload sessions — M25 ─────────────────────────────────────────────────
+
+    #[tool(description = "Start a resumable large-file upload session. Creates a placeholder file and returns {upload_id, file_url, next_offset} that you must pass to sp_upload_session_chunk and sp_finish_upload_session. Use sp_upload_file_chunked instead when all data fits in one call.")]
+    async fn sp_start_upload_session(&self, Parameters(p): Parameters<StartUploadSessionParams>) -> CallToolResult {
+        guard_write!(self);
+        let session = try_sp!(self.client.start_upload_session(&p.folder_url, &p.file_name).await);
+        ok(json!({
+            "upload_id": session.upload_id,
+            "file_url": session.file_url,
+            "next_offset": session.next_offset
+        }))
+    }
+
+    #[tool(description = "Upload a non-final chunk to an in-progress upload session. Pass the upload_id, file_url, and next_offset from sp_start_upload_session or the previous call. Returns {upload_id, file_url, next_offset} for the next chunk.")]
+    async fn sp_upload_session_chunk(&self, Parameters(p): Parameters<UploadSessionChunkParams>) -> CallToolResult {
+        guard_write!(self);
+        let chunk = match general_purpose::STANDARD.decode(&p.chunk_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 chunk: {}", e)),
+        };
+        let chunk_len = chunk.len() as u64;
+        let mut session = crate::client::files::UploadSession {
+            upload_id: p.upload_id,
+            file_url: p.file_url,
+            next_offset: p.next_offset,
+        };
+        try_sp!(self.client.continue_upload_session(&mut session, chunk).await);
+        ok(json!({
+            "upload_id": session.upload_id,
+            "file_url": session.file_url,
+            "next_offset": session.next_offset,
+            "chunk_bytes": chunk_len
+        }))
+    }
+
+    #[tool(description = "Send the final chunk and finalize a resumable upload session. Pass the session state from the last sp_upload_session_chunk call plus the final base64 chunk. Returns the uploaded file's metadata.")]
+    async fn sp_finish_upload_session(&self, Parameters(p): Parameters<FinishUploadSessionParams>) -> CallToolResult {
+        guard_write!(self);
+        let chunk = match general_purpose::STANDARD.decode(&p.final_chunk_base64) {
+            Ok(d) => bytes::Bytes::from(d),
+            Err(e) => return sp_err(format!("Invalid base64 final chunk: {}", e)),
+        };
+        let session = crate::client::files::UploadSession {
+            upload_id: p.upload_id,
+            file_url: p.file_url,
+            next_offset: p.next_offset,
+        };
+        let v = try_sp!(self.client.finish_upload_session(session, chunk).await);
+        ok(v)
+    }
+
+    // ── Download — M25 ────────────────────────────────────────────────────────
+
+    #[tool(description = "Download a file by server-relative URL to a local filesystem path. Parent directories are created automatically. Returns bytes_written and local_path. Useful for archiving or processing files locally.")]
+    async fn sp_download_file_to_path(&self, Parameters(p): Parameters<DownloadFileToPathParams>) -> CallToolResult {
+        let bytes = try_sp!(self.client.download_file_to_path(&p.file_url, &p.local_path).await);
+        ok(json!({ "local_path": p.local_path, "bytes_written": bytes }))
+    }
+
+    #[tool(description = "Download all files in a folder (recursively) to a local directory, mirroring the folder structure. Returns a list of result strings per file (OK with byte count or ERROR with message). Useful for bulk archiving.")]
+    async fn sp_download_folder_to_directory(&self, Parameters(p): Parameters<DownloadFolderParams>) -> CallToolResult {
+        let results = try_sp!(self.client.download_folder_to_directory(&p.folder_url, &p.local_dir).await);
+        let count = results.len();
+        ok(json!({ "local_dir": p.local_dir, "files": results, "count": count }))
     }
 
     // ── WOPI ──────────────────────────────────────────────────────────────────

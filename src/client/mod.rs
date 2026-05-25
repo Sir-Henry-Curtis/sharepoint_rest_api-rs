@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod alerts;
+pub mod batch;
 pub mod cards;
 pub mod changes;
 pub mod planner;

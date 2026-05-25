@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.9.0] — Advanced File, Batch, and Bulk Operations
+
+### Added
+
+- **`src/client/batch.rs`** — new module with OData `/_api/$batch` support:
+  - `BatchOp` enum: `Get`, `Post`, `Patch`, `Delete`.
+  - `BatchBuilder` — fluent builder for composing operation sequences.
+  - `BatchResult` — per-operation result with `index`, `status`, `body`, `ok`.
+  - `SharePointClient::execute_batch(ops)` — multipart/mixed batch request with response parsing. SP 2013+.
+- **`src/client/files.rs`** additions:
+  - `delete_all_file_versions` — deletes all non-current versions in one call (SP 2013+).
+  - `download_file_to_path` — streams file bytes to a local path, creating parent dirs automatically.
+  - `download_folder_to_directory` — recursively downloads a folder tree to a local directory, returns per-file results.
+- **8 new MCP tools** (249 → 257): `sp_execute_batch`, `sp_start_upload_session`, `sp_upload_session_chunk`, `sp_finish_upload_session`, `sp_delete_all_file_versions`, `sp_download_file_to_path`, `sp_download_folder_to_directory`.
+- **4 new tests** in `batch.rs`: `extract_boundary_parses_quoted`, `extract_boundary_parses_unquoted`, `parse_batch_response_single_ok`, `parse_batch_response_mixed_status`, `batch_builder_accumulates_ops`.
+
+### Changed
+
+- `src/client/mod.rs`: added `pub mod batch`.
+- `src/server.rs`: 7 new param structs for M25 operations (`StartUploadSessionParams`, `UploadSessionChunkParams`, `FinishUploadSessionParams`, `BatchExecuteParams`, `DownloadFileToPathParams`, `DownloadFolderParams`).
+- Version bumped to 2.9.0.
+
+---
+
 ## [2.8.0] — Tenant Admin and SharePoint Online Services
 
 ### Added

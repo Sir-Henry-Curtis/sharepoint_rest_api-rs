@@ -233,6 +233,18 @@ impl SharePointClient {
         self.delete(&path).await
     }
 
+    /// Delete all non-current versions of a file, keeping only the latest.
+    ///
+    /// Useful for reclaiming storage after a large number of revisions accumulate.
+    /// **Irreversible** — deleted versions cannot be restored. Compatible with SP 2013+.
+    pub async fn delete_all_file_versions(&self, server_relative_url: &str) -> SpResult<Value> {
+        let path = format!(
+            "/web/GetFileByServerRelativeUrl('{}')/Versions/DeleteAll()",
+            enc(server_relative_url)
+        );
+        self.post_no_body(&path).await
+    }
+
     // ── Recycle ───────────────────────────────────────────────────────────────
 
     /// Move a file to the SharePoint recycle bin. Returns the recycle bin item GUID.
@@ -458,6 +470,66 @@ impl SharePointClient {
         );
         let v = self.get(&path).await?;
         Ok(unwrap_d(v))
+    }
+
+    // ── Download to local filesystem ──────────────────────────────────────────
+
+    /// Download a file by its server-relative URL and write it to a local path.
+    ///
+    /// Parent directories are created automatically. Returns the number of bytes
+    /// written. The path must be writable by the process.
+    pub async fn download_file_to_path(
+        &self,
+        file_server_relative_url: &str,
+        local_path: &str,
+    ) -> SpResult<u64> {
+        let path = format!(
+            "/web/GetFileByServerRelativeUrl('{}')/$value",
+            enc(file_server_relative_url)
+        );
+        let bytes = self.get_raw(&path).await?;
+        let len = bytes.len() as u64;
+        let lp = std::path::Path::new(local_path);
+        if let Some(parent) = lp.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                crate::error::SpError::sp(format!("Cannot create dir '{}': {}", parent.display(), e))
+            })?;
+        }
+        std::fs::write(lp, &bytes).map_err(|e| {
+            crate::error::SpError::sp(format!("Cannot write '{}': {}", local_path, e))
+        })?;
+        Ok(len)
+    }
+
+    /// Download all files in a folder (recursively) to a local directory.
+    ///
+    /// Mirrors the folder structure under `local_dir`. Returns a list of
+    /// local paths written. Errors per file are captured as strings in the
+    /// returned list rather than aborting the whole download.
+    pub async fn download_folder_to_directory(
+        &self,
+        folder_server_relative_url: &str,
+        local_dir: &str,
+    ) -> SpResult<Vec<String>> {
+        let files = self.get_folder_files_recursive(folder_server_relative_url).await?;
+        let base = folder_server_relative_url.trim_end_matches('/');
+        let mut results = Vec::new();
+        for file in &files {
+            let file_url = match file["ServerRelativeUrl"].as_str() {
+                Some(u) => u,
+                None => continue,
+            };
+            let rel = file_url
+                .strip_prefix(base)
+                .unwrap_or(file_url)
+                .trim_start_matches('/');
+            let local_path = format!("{}/{}", local_dir.trim_end_matches('/'), rel);
+            match self.download_file_to_path(file_url, &local_path).await {
+                Ok(n) => results.push(format!("OK ({} bytes): {}", n, local_path)),
+                Err(e) => results.push(format!("ERROR: {} — {}", local_path, e)),
+            }
+        }
+        Ok(results)
     }
 
     // ── File binary content update ($value) ───────────────────────────────────

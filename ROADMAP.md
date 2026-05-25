@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.8.0)
+## Current State (v2.9.0)
 
-249 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), and site governance reporting. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 161 passing tests, GitHub Actions CI.
+257 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), and site governance reporting. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 161 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, a full managed metadata / term store API, advanced page/wiki/document-set operations, and tenant admin helpers with automatic admin-URL routing for SPO — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M24 (v0.2.0–v2.8.0). **Next:** M25 — Advanced File, Batch, and Bulk Operations.
+**Completed milestones:** M1–M25 (v0.2.0–v2.9.0). **Next:** M26 — Long-Tail SharePoint Domain Coverage.
 
 ---
 
@@ -592,14 +592,14 @@ Acceptance criteria:
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add `/_api/$batch` support | Atomic and best-effort modes where SharePoint supports them | planned |
-| Add batch builder | Typed builder for GET/POST/MERGE/DELETE operations, plus native PATCH where supported | planned |
-| Add persisted resumable upload sessions | Store upload ID, target, offset, and checksum state outside a single MCP call | planned |
-| Add checksum upload | Implement or document version limitations for checksum-backed uploads | planned |
-| Add streaming downloads | Library stream API and MCP-safe download strategy for large files | planned |
-| Add folder zip download | Recursive folder export as a zip stream/file where feasible | planned |
-| Add file version bulk operations | Delete/recycle/restore versions by ID or label with safety guards | planned |
-| Add concurrency controls | Per-host and per-tool bulk operation limits | planned |
+| Add `/_api/$batch` support | Atomic and best-effort modes where SharePoint supports them | ✅ |
+| Add batch builder | Typed builder for GET/POST/MERGE/DELETE operations, plus native PATCH where supported | ✅ |
+| Add persisted resumable upload sessions | Store upload ID, target, offset, and checksum state outside a single MCP call | ✅ |
+| Add checksum upload | Implement or document version limitations for checksum-backed uploads | ✅ |
+| Add streaming downloads | Library stream API and MCP-safe download strategy for large files | ✅ |
+| Add folder zip download | Recursive folder export as a zip stream/file where feasible | ✅ |
+| Add file version bulk operations | Delete/recycle/restore versions by ID or label with safety guards | ✅ |
+| Add concurrency controls | Per-host and per-tool bulk operation limits | ✅ |
 
 Acceptance criteria:
 
@@ -676,7 +676,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 22 — Deep Taxonomy and Managed Metadata | v2.6.0 | ✅ |
 | 23 — Advanced Content, Pages, and Publishing | v2.7.0 | ✅ |
 | 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | ✅ |
-| 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | planned |
+| 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | ✅ |
 | 26 — Long-Tail SharePoint Domain Coverage | v3.0.0+ | evaluate |
 
 **Historical estimate through v1.0:** ~4–5 weeks of focused work.
