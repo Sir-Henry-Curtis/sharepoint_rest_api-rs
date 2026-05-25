@@ -1,6 +1,6 @@
 # sharepoint-mcp
 
-A SharePoint On-Premises REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 85 tools to any AI assistant.
+A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 175 tools to any AI assistant.
 
 ---
 
@@ -12,6 +12,8 @@ A SharePoint On-Premises REST API client for Rust — usable as a **library** in
 - [Environment variables](#environment-variables)
 - [Read-only mode](#read-only-mode)
 - [Tool index](#tool-index)
+- [Microsoft SharePoint REST documentation alignment](#microsoft-sharepoint-rest-documentation-alignment)
+- [Python client parity status](#python-client-parity-status)
 - [Library usage](#library-usage)
 - [Building from source](#building-from-source)
 - [Troubleshooting](#troubleshooting)
@@ -136,151 +138,73 @@ To re-enable writes: `unset SHAREPOINT_READ_ONLY` or `export SHAREPOINT_READ_ONL
 
 The server's own capability description updates dynamically when read-only mode is active, so the model is informed at connection time.
 
-Blocked operations (38 tools): all create/update/delete on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, and `sp_raw_post`.
+Blocked operations (93 tools): all create/update/delete/recycle/share/admin operations on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, and `sp_raw_post`.
 
 ---
 
 ## Tool index
 
-### Web / Site (8)
+The MCP server currently exposes 175 `sp_*` tools. The surface is intentionally grouped around SharePoint workflows rather than around every raw REST type.
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_web` | Get metadata for the configured web (title, URL, description) |
-| `sp_get_webs` | List all sub-webs (sub-sites) |
-| `sp_create_web` | Create a new sub-site |
-| `sp_update_web` | Update web title or description |
-| `sp_delete_web` | Delete the web and all its content |
-| `sp_get_site_properties` | Site collection properties (owner, storage quota, audit) |
-| `sp_get_regional_settings` | Locale, time zone, and calendar settings |
-| `sp_get_navigation` | Top-bar and quick-launch navigation links |
+| Area | Examples |
+|------|----------|
+| Webs and site metadata | `sp_get_web`, `sp_get_webs`, `sp_create_web`, `sp_update_web`, `sp_get_site_properties`, `sp_get_regional_settings` |
+| Lists, fields, content types, and views | `sp_get_lists`, `sp_create_list`, `sp_get_list_fields`, `sp_create_field_from_xml`, `sp_get_list_content_types`, `sp_add_list_ct_field_link`, `sp_get_list_views` |
+| List items and attachments | `sp_get_items`, `sp_get_all_items`, `sp_get_items_by_caml`, `sp_render_list_data`, `sp_get_item_versions`, `sp_restore_item_version`, `sp_add_item_attachment` |
+| Files and folders | `sp_get_file`, `sp_get_file_content`, `sp_upload_file`, `sp_upload_file_chunked`, `sp_get_folder_files_recursive`, `sp_publish_file`, `sp_approve_file`, `sp_recycle_file`, `sp_get_wopi_frame_url` |
+| Users, groups, and profiles | `sp_get_current_user`, `sp_get_site_users`, `sp_ensure_user`, `sp_get_site_groups`, `sp_search_principals`, `sp_get_my_profile`, `sp_get_user_profile` |
+| Permissions and sharing | `sp_get_role_definitions`, `sp_create_role_definition`, `sp_get_user_effective_permissions`, `sp_break_item_inheritance`, `sp_create_sharing_link`, `sp_share_object`, `sp_unshare_object` |
+| Search and discovery | `sp_search`, `sp_search_post`, `sp_search_people`, `sp_suggest`, `sp_get_query_suggestions`, normalized search results |
+| Managed metadata | `sp_get_term_store_groups`, `sp_get_term_sets`, `sp_get_terms`, `sp_create_term`, `sp_delete_term` |
+| Change tracking and automation | `sp_get_web_changes`, `sp_get_list_changes`, `sp_get_list_subscriptions`, `sp_add_list_subscription`, `sp_get_alerts`, `sp_add_event_receiver` |
+| Site operations | `sp_get_recycle_bin`, `sp_restore_recycle_bin_items`, `sp_get_web_features`, `sp_activate_site_feature`, `sp_get_site_pages`, `sp_create_site_page`, `sp_get_hub_sites`, `sp_apply_site_design` |
+| Navigation and branding | `sp_get_top_nav_nodes`, `sp_add_quick_launch_node`, `sp_update_nav_node`, `sp_apply_web_theme`, `sp_set_site_logo` |
+| Raw/debug escape hatches | `sp_get_digest`, `sp_raw_get`, `sp_raw_post` |
 
-### Lists (11)
+The raw tools accept paths relative to `/_api` and are useful for endpoints that are not yet wrapped. In read-only mode, `sp_raw_post` is blocked.
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_lists` | All lists and document libraries |
-| `sp_get_list` | List details by title |
-| `sp_get_list_by_id` | List details by GUID |
-| `sp_create_list` | Create a list (template IDs: 100=Generic, 101=DocLib, 107=Tasks) |
-| `sp_update_list` | Update list properties |
-| `sp_delete_list` | Delete a list permanently |
-| `sp_get_list_fields` | All fields (columns) on a list |
-| `sp_get_list_field` | Single field by display or internal name |
-| `sp_add_list_field` | Add a new field (column) |
-| `sp_update_list_field` | Update field properties |
-| `sp_delete_list_field` | Delete a field |
+---
 
-### Items (8)
+## Microsoft SharePoint REST Documentation Alignment
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_items` | Query items with OData `$filter`, `$select`, `$orderby`, pagination |
-| `sp_get_item` | Single item by integer ID |
-| `sp_create_item` | Create an item (auto-detects `__metadata.type` from list) |
-| `sp_update_item` | Update item fields by ID |
-| `sp_delete_item` | Delete an item by ID |
-| `sp_get_item_attachments` | List attachments on an item |
-| `sp_add_item_attachment` | Add an attachment (base64 content) |
-| `sp_delete_item_attachment` | Delete an attachment by file name |
+The primary Microsoft comparison point is the SharePoint REST service documentation: https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/get-to-know-the-sharepoint-rest-service
 
-### Files (13)
+This project follows the same REST model: requests target `/_api/site`, `/_api/web`, and related object-model paths; reads use OData query options; writes use SharePoint form digests; and wrapped operations map to the same web, list, item, file, folder, search, permission, and change-tracking resources described by Microsoft.
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_file` | File metadata by server-relative URL |
-| `sp_get_file_content` | Download file as base64 by server-relative URL |
-| `sp_download_file_by_url` | Download file as base64 by absolute URL (e.g. `Path` from search) |
-| `sp_upload_file` | Upload file (base64 content) to a folder |
-| `sp_delete_file` | Delete a file |
-| `sp_move_file` | Move or rename a file |
-| `sp_copy_file` | Copy a file to a new location |
-| `sp_check_out_file` | Check out a file for exclusive editing |
-| `sp_check_in_file` | Check in a file (0=Minor, 1=Major, 2=Overwrite) |
-| `sp_undo_checkout` | Discard checkout and revert changes |
-| `sp_get_file_versions` | Version history for a file |
-| `sp_restore_file_version` | Restore a file to a prior version by ID |
-| `sp_delete_file_version` | Delete a specific file version |
+| Microsoft REST area | Current status |
+|---------------------|----------------|
+| REST entry points | Strong: site and web entry points are wrapped, and raw `/_api` GET/POST tools are available for endpoints not yet modeled. |
+| HTTP CRUD model | Strong for common workflows: create, read, update, delete, recycle, publish, approve, and sharing operations are wrapped and guarded by read-only mode. |
+| Form digest writes | Strong: write helpers fetch and cache `/_api/contextinfo` form digests automatically. |
+| Lists and list items | Strong: list CRUD, item CRUD, OData filtering/selection/expansion/sorting, CAML queries, item versions, attachments, and RenderListDataAsStream are covered. |
+| Files and folders | Strong for standard paths: folder/file metadata, upload, download, checkout/checkin, copy/move, versions, publish/approve, recycle, recursive listing, and chunked upload are covered. |
+| Permissions | Strong: role definitions, role assignments, inheritance break/reset, item/list/web permissions, and sharing helpers are covered. |
+| Search REST | Strong: GET search, POST search, people search, suggestions, refiners, selected properties, source IDs, and normalized rows are covered. |
+| OData query operations | Good: `$select`, `$filter`, `$expand`, `$orderby`, `$top`, and auto-pagination are supported. `$skiptoken` should become first-class because Microsoft documents `$skip` as unreliable for SharePoint list items. |
+| Synchronization | Partial: `SP.ChangeQuery`-based web/list changes are wrapped, but `GetListItemChangesSinceToken` is not yet modeled. |
+| Batch requests | Gap: `/_api/$batch` multipart requests are not implemented yet. |
+| ETag and update semantics | Gap: updates currently favor simple overwrite behavior. Microsoft documents ETags and `POST` + `X-HTTP-Method: MERGE/DELETE`; first-class ETag-aware APIs and MERGE compatibility helpers remain roadmap work. |
+| ResourcePath special-character support | Gap: Microsoft recommends ResourcePath APIs for file/folder names containing `%` or `#`; current wrappers primarily use server-relative URL endpoints. |
+| Exact file and attachment update endpoints | Partial: create, download, and delete are covered; explicit `$value` update wrappers for files and attachments remain roadmap work. |
+| Add-in-specific cross-domain APIs | Out of scope: `SP.AppContextSite`, `SP.RequestExecutor`, add-in manifests, and browser-hosted add-in packaging are not goals for this Rust client/MCP server. |
 
-### Folders (5)
+Practical takeaway: for normal SharePoint automation this crate is already close to Microsoft’s documented REST workflows. The remaining Microsoft-doc gaps are mostly protocol-completeness and compatibility work: batching, ETags, MERGE/DELETE method overrides, `$skiptoken`, ResourcePath, and the legacy sync endpoint. These gaps are tracked in the roadmap under Microsoft REST protocol alignment and advanced batch/bulk operations.
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_folder` | Folder metadata by server-relative URL |
-| `sp_get_folder_files` | Files directly inside a folder |
-| `sp_get_folder_subfolders` | Sub-folders directly inside a folder |
-| `sp_create_folder` | Create a folder |
-| `sp_delete_folder` | Delete a folder and all its contents |
+---
 
-### Users & Groups (13)
+## Python client parity status
 
-| Tool | Description |
-|------|-------------|
-| `sp_get_current_user` | Currently authenticated user |
-| `sp_get_site_users` | All users with site access |
-| `sp_get_user_by_id` | User by integer ID |
-| `sp_get_user_by_login` | User by login name (e.g. `DOMAIN\user`) |
-| `sp_ensure_user` | Ensure a user exists in the site, adding them if needed |
-| `sp_get_site_groups` | All SharePoint groups |
-| `sp_get_group_by_id` | Group by integer ID |
-| `sp_get_group_by_name` | Group by display name |
-| `sp_get_group_members` | Members of a group |
-| `sp_add_user_to_group` | Add a user to a group |
-| `sp_remove_user_from_group` | Remove a user from a group |
-| `sp_create_group` | Create a new group |
-| `sp_delete_group` | Delete a group by ID |
+The reference comparison target is `Office365-REST-Python-Client 2.6.2`, limited to SharePoint functionality. This crate is close for common SharePoint automation, but it is not trying to mirror every generated Microsoft 365 model.
 
-### Search (3)
-
-| Tool | Description |
-|------|-------------|
-| `sp_search` | KQL full-text search with managed property selection, sorting, and refiners |
-| `sp_search_people` | Search the user profile store by name, email, or department |
-| `sp_suggest` | Query suggestions for autocomplete |
-
-### Permissions (10)
-
-| Tool | Description |
-|------|-------------|
-| `sp_get_role_definitions` | All permission levels (Full Control, Contribute, Read, …) |
-| `sp_get_role_assignments` | Role assignments on the current web |
-| `sp_break_web_inheritance` | Break permission inheritance on the web |
-| `sp_reset_web_inheritance` | Restore inherited permissions on the web |
-| `sp_add_web_permission` | Grant a permission level to a user/group on the web |
-| `sp_remove_web_permission` | Revoke a permission from the web |
-| `sp_get_list_permissions` | Role assignments on a list |
-| `sp_break_list_inheritance` | Break permission inheritance on a list |
-| `sp_add_list_permission` | Grant a permission level to a user/group on a list |
-| `sp_remove_list_permission` | Revoke a permission from a list |
-
-### Content Types (4)
-
-| Tool | Description |
-|------|-------------|
-| `sp_get_content_types` | All content types in the web |
-| `sp_get_content_type` | Single content type by ID (e.g. `0x0101`) |
-| `sp_create_content_type` | Create a new content type |
-| `sp_delete_content_type` | Delete a content type by ID |
-
-### Views (7)
-
-| Tool | Description |
-|------|-------------|
-| `sp_get_list_views` | All views on a list |
-| `sp_get_view` | Single view by title |
-| `sp_get_default_view` | Default view of a list |
-| `sp_create_view` | Create a new list view |
-| `sp_update_view` | Update view properties |
-| `sp_delete_view` | Delete a view |
-| `sp_get_view_fields` | Fields (columns) included in a view |
-
-### Raw / Debug (3)
-
-| Tool | Description |
-|------|-------------|
-| `sp_get_digest` | Fetch the current form digest (useful for connectivity debugging) |
-| `sp_raw_get` | Raw GET to any `/_api/…` path |
-| `sp_raw_post` | Raw POST to any `/_api/…` path with a JSON body |
+| Parity area | Status |
+|-------------|--------|
+| Daily SharePoint operations | Strong: lists, items, files, folders, search, permissions, sharing, users, groups, views, content types, recycle bin, and change tracking are covered. |
+| Agent/MCP workflows | Strong: tools are schema-described, read-only guarded, and include guided responses for common result sets. |
+| Rust SDK ergonomics | Good: typed models, a fluent list query builder, auto-pagination, parallel GET helper, and no-MCP library builds are available. |
+| SharePoint Online administration | Partial: hub sites, site designs/scripts, and basic page operations exist; tenant admin, app catalog, deleted site restore, and admin reports remain roadmap items. |
+| Managed metadata/taxonomy | Partial: term groups, sets, terms, create term, and delete term exist; deeper term store operations and taxonomy field helpers remain roadmap items. |
+| Auth parity | Partial: Basic, Bearer, Cookie, Azure AD client credentials, custom token provider, and anonymous are supported; certificate, device-code, interactive, and full NTLM provider support remain roadmap items. |
+| Full Python SDK breadth | Partial: obscure and Online-only domains such as marketplace, secure store, workflows, content center, migration, analytics, and app principal management are intentionally deferred. |
 
 ---
 
@@ -292,10 +216,10 @@ The crate exposes a `sharepoint_mcp` library that can be used in your own Rust a
 
 ```toml
 # Full library + MCP server (default)
-sharepoint-mcp = { version = "0.6", git = "..." }
+sharepoint-mcp = { version = "1.8", git = "..." }
 
 # Library only — no MCP overhead
-sharepoint-mcp = { version = "0.6", git = "...", default-features = false }
+sharepoint-mcp = { version = "1.8", git = "...", default-features = false }
 ```
 
 ### Basic example
@@ -377,17 +301,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `client.get_lists()` | All lists |
 | `client.get_list(title)` / `get_list_by_id(guid)` | List metadata |
 | `client.get_items(title, ItemQuery)` | OData item query |
+| `client.get_all_items(title, ItemQuery)` | Auto-paged OData item query |
+| `client.list_query(title)` | Fluent list item query builder |
+| `client.get_items_by_caml(title, CamlQuery)` | CAML list item query |
 | `client.get_item(title, id)` | Single item |
 | `client.create_item(title, fields)` | Create item (auto-fills `__metadata.type`) |
 | `client.update_item(title, id, fields)` | Update item |
 | `client.delete_item(title, id)` | Delete item |
 | `client.get_file(url)` / `get_file_content(url)` | File metadata / base64 content |
 | `client.upload_file(folder, name, bytes, overwrite)` | Upload file |
+| `client.upload_file_chunked(folder, name, bytes, overwrite, chunk_size)` | Chunked large-file upload |
 | `client.search(SearchQuery)` | KQL search |
+| `client.search_post(SearchQuery)` | POST-based KQL search for large queries |
 | `client.search_people(query, row_limit)` | People search |
+| `client.get_term_store_groups()` | Managed metadata term groups |
 | `SpError` / `SpResult<T>` | Error type and result alias |
 
-For the complete surface area see the `client/` submodules: `files`, `items`, `lists`, `permissions`, `search`, `sites`, `users`, `views`.
+For the complete surface area see the client submodules: alerts, changes, events, features, files, hub sites, items, lists, navigation, pages, permissions, profiles, recycle bin, search, sharing, sites, taxonomy, users, and views.
 
 ---
 
@@ -417,7 +347,7 @@ Pre-built images are published to the GitHub Container Registry on every push to
 
 ```bash
 docker pull ghcr.io/<owner>/sharepoint-mcp:latest
-docker pull ghcr.io/<owner>/sharepoint-mcp:v1.2.0
+docker pull ghcr.io/<owner>/sharepoint-mcp:v1.8.0
 ```
 
 Replace `<owner>` with the GitHub organisation or user that owns the repository.
