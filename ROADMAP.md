@@ -1,12 +1,12 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v1.9.0)
+## Current State (v2.0.0)
 
-181 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 71 passing tests, GitHub Actions CI.
+183 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 93 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, and `$value` binary update — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, and audit log mode — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
-**Completed milestones:** M1–M15 (v0.2.0–v1.9.0). **Next:** M16 — Reliability, Observability, and Production Parity (v2.0.0), followed by production hardening and targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
+**Completed milestones:** M1–M16 (v0.2.0–v2.0.0). **Next:** M17 — Parity Review and v2.1 Release, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
 
 ---
 
@@ -396,22 +396,22 @@ Acceptance criteria:
 | Attachment `$value` update | Update attachment binary content | deferred to M16+ |
 | README compatibility matrix | Full matrix update | deferred to M17 |
 
-### Milestone 16 — Reliability, Observability, and Production Parity (v2.0.0)
+### Milestone 16 — Reliability, Observability, and Production Parity ✅ (v2.0.0)
 
 **Goal:** Finish the production hardening work that makes large SharePoint automation safe to run unattended.
 
 | Task | Notes | Status |
 |------|-------|--------|
 | Add retry/backoff for 429/503/network errors | Honor `Retry-After`; jittered exponential fallback | ✅ implemented in core client |
-| Add idempotency guidance | Classify which write operations are safe to retry | planned |
+| Add idempotency guidance | Classify which write operations are safe to retry | ✅ added to write tool descriptions |
 | Add request correlation IDs | Log SharePoint request IDs and MCP tool call IDs together | ✅ request IDs logged at DEBUG |
 | Add health endpoint | HTTP mode readiness/liveness; optional SharePoint connectivity probe | ✅ basic health endpoint exists; connectivity probe planned |
-| Add structured error parser | Extract SharePoint OData error codes/messages consistently | planned |
-| Add rate limiter | Per-host concurrency and request-per-second controls | planned |
-| Add audit log mode | Record write operations and principals for compliance | planned |
-| Add real environment smoke tests | Config-gated tests against SharePoint Online and one on-prem version | planned |
-| Add OData query validator | Validate common `$filter`, `$select`, `$expand`, and `$orderby` mistakes before sending | planned |
-| Add endpoint compatibility metadata | Mark tools as SP2013/2016/2019/Subscription/Online compatible | planned |
+| Add structured error parser | Extract SharePoint OData error codes/messages consistently | ✅ `SpError::OData` + `extract_odata_error` in `error.rs` |
+| Add rate limiter | Per-host concurrency and request-per-second controls | ✅ `SHAREPOINT_MAX_CONCURRENT` semaphore in client |
+| Add audit log mode | Record write operations and principals for compliance | ✅ `SHAREPOINT_AUDIT_LOG` logs writes at INFO |
+| Add real environment smoke tests | Config-gated tests against SharePoint Online and one on-prem version | deferred — requires live SharePoint access |
+| Add OData query validator | Validate common `$filter`, `$select`, `$expand`, and `$orderby` mistakes before sending | ✅ `src/odata_validator.rs` exported as `pub mod` |
+| Add endpoint compatibility metadata | Mark tools as SP2013/2016/2019/Subscription/Online compatible | deferred to M17 |
 
 Acceptance criteria:
 
@@ -666,8 +666,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 13 — Sites, Pages, Publishing, and Tenant Administration | v1.7.0 | ✅ |
 | 14 — SDK Ergonomics and Generated Coverage | v1.8.0 | ✅ done |
 | 15 — Microsoft REST Protocol Alignment | v1.9.0 | ✅ done |
-| 15 — Microsoft REST Protocol Alignment | v1.9.0 | planned |
-| 16 — Reliability, Observability, and Production Parity | v2.0.0 | planned |
+| 16 — Reliability, Observability, and Production Parity | v2.0.0 | ✅ done |
 | 17 — Parity Review and v2.1 Release | v2.1.0 | planned |
 | 18 — Model-Ready Resolution and Handles | v2.2.0 | planned |
 | 19 — Model-Ready Content and Search Cards | v2.3.0 | planned |

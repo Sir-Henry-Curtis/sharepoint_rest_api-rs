@@ -497,6 +497,8 @@ mod tests {
             timeout_secs: 5,
             read_only: false,
             max_retries: 0,
+            max_concurrent: 0,
+            audit_log: false,
         }
     }
 
@@ -654,6 +656,8 @@ mod tests {
             timeout_secs: 5,
             read_only: false,
             max_retries: 0,
+            max_concurrent: 0,
+            audit_log: false,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let url = client.wopi_frame_url("/sites/test/docs/report.docx", "view");

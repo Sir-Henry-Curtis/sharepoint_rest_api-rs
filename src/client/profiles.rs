@@ -85,6 +85,8 @@ mod tests {
             timeout_secs: 5,
             read_only: false,
             max_retries: 0,
+            max_concurrent: 0,
+            audit_log: false,
         }
     }
 

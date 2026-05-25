@@ -1094,7 +1094,7 @@ impl SharePointServer {
         ok(v)
     }
 
-    #[tool(description = "Create a new list or document library. Common template IDs: 100=Generic List, 101=Document Library, 106=Events, 107=Tasks, 109=Picture Library.")]
+    #[tool(description = "Create a new list or document library. Common template IDs: 100=Generic List, 101=Document Library, 106=Events, 107=Tasks, 109=Picture Library. Idempotency: NOT safe to retry — will error if a list with this title already exists. Use sp_get_list to check before creating.")]
     async fn sp_create_list(&self, Parameters(p): Parameters<CreateListParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(
@@ -1116,7 +1116,7 @@ impl SharePointServer {
         ok(v)
     }
 
-    #[tool(description = "Permanently delete a list and all its items. This cannot be undone.")]
+    #[tool(description = "Permanently delete a list and all its items. This cannot be undone. Idempotency: Safe to retry — a second call returns 404 which can be treated as success.")]
     async fn sp_delete_list(&self, Parameters(p): Parameters<ListTitleParam>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.delete_list(&p.list_title).await);
@@ -1191,21 +1191,21 @@ impl SharePointServer {
         ok(v)
     }
 
-    #[tool(description = "Create a new item in a SharePoint list. Provide field values as a JSON object. The __metadata.type is auto-detected from the list if not provided.")]
+    #[tool(description = "Create a new item in a SharePoint list. Provide field values as a JSON object. The __metadata.type is auto-detected from the list if not provided. Idempotency: NOT safe to retry — each call creates a new item. Check for an existing item with sp_get_items before retrying a failed create.")]
     async fn sp_create_item(&self, Parameters(p): Parameters<CreateItemParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.create_item(&p.list_title, &p.fields).await);
         ok(v)
     }
 
-    #[tool(description = "Update an existing list item by ID. Only the fields provided in the JSON object are updated; other fields remain unchanged.")]
+    #[tool(description = "Update an existing list item by ID. Only the fields provided in the JSON object are updated; other fields remain unchanged. Idempotency: Conditionally safe to retry — sending the same fields twice produces the same result, but a 412 response means a concurrent modification; use sp_update_item_safe with an ETag if concurrent writes are possible.")]
     async fn sp_update_item(&self, Parameters(p): Parameters<UpdateItemParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.update_item(&p.list_title, p.id, &p.fields).await);
         ok(v)
     }
 
-    #[tool(description = "Delete a list item permanently by its integer ID.")]
+    #[tool(description = "Delete a list item permanently by its integer ID. Idempotency: Safe to retry — a second call returns 404 which can be treated as success (item is gone either way).")]
     async fn sp_delete_item(&self, Parameters(p): Parameters<ItemByIdParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.delete_item(&p.list_title, p.id).await);
@@ -2572,21 +2572,21 @@ impl SharePointServer {
 
     // ── ETag-safe writes and MERGE override ──────────────────────────────────
 
-    #[tool(description = "Update a list item using POST + X-HTTP-Method: MERGE instead of PATCH. Use this on SharePoint 2010/2013 farms or behind HTTP proxies that reject native PATCH requests. Functionally equivalent to sp_update_item but uses the HTTP method override pattern for maximum on-premises compatibility.")]
+    #[tool(description = "Update a list item using POST + X-HTTP-Method: MERGE instead of PATCH. Use this on SharePoint 2010/2013 farms or behind HTTP proxies that reject native PATCH requests. Functionally equivalent to sp_update_item but uses the HTTP method override pattern for maximum on-premises compatibility. Idempotency: Conditionally safe to retry — same as sp_update_item.")]
     async fn sp_update_item_merge(&self, Parameters(p): Parameters<UpdateItemMergeParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.update_item_merge(&p.list_title, p.id, &p.fields).await);
         ok(v)
     }
 
-    #[tool(description = "Update a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Read the current ETag from __metadata.etag in a sp_get_item response. Use this instead of sp_update_item when concurrent modifications must be detected.")]
+    #[tool(description = "Update a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Read the current ETag from __metadata.etag in a sp_get_item response. Use this instead of sp_update_item when concurrent modifications must be detected. Idempotency: On 412, re-read the item, check current values, get the new ETag, and retry with updated fields — do not retry with the same stale ETag.")]
     async fn sp_update_item_safe(&self, Parameters(p): Parameters<UpdateItemEtagParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.update_item_etag(&p.list_title, p.id, &p.etag, &p.fields).await);
         ok(v)
     }
 
-    #[tool(description = "Delete a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Use this instead of sp_delete_item when you must not delete a modified item.")]
+    #[tool(description = "Delete a list item only if its ETag matches the provided value (optimistic concurrency). Returns HTTP 412 if the item was modified since you last read it. Use this instead of sp_delete_item when you must not delete a modified item. Idempotency: On 412, re-read the item to decide whether to proceed; on 404, the item is already gone — treat as success.")]
     async fn sp_delete_item_safe(&self, Parameters(p): Parameters<DeleteItemEtagParams>) -> CallToolResult {
         guard_write!(self);
         let v = try_sp!(self.client.delete_item_etag(&p.list_title, p.id, &p.etag).await);
@@ -2624,7 +2624,7 @@ impl SharePointServer {
 
     // ── File binary content update ($value) ───────────────────────────────────
 
-    #[tool(description = "Replace a file's binary content via the REST $value PUT endpoint. Updates only the file bytes — metadata (author, title) and versioning are unaffected. Provide the server-relative URL and the new content as a base64-encoded string. Use sp_upload_file to create or fully overwrite a file entry.")]
+    #[tool(description = "Replace a file's binary content via the REST $value PUT endpoint. Updates only the file bytes — metadata (author, title) and versioning are unaffected. Provide the server-relative URL and the new content as a base64-encoded string. Use sp_upload_file to create or fully overwrite a file entry. Idempotency: Safe to retry — PUT with the same content is idempotent.")]
     async fn sp_update_file_content(&self, Parameters(p): Parameters<UpdateFileContentParams>) -> CallToolResult {
         guard_write!(self);
         let data = match general_purpose::STANDARD.decode(&p.content_base64) {

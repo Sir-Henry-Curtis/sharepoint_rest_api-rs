@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.0.0] — Reliability, Observability, and Production Parity
+
+### Added
+
+- **Structured OData error parser** (`src/error.rs`): new `SpError::OData { status, code, message }` variant. When SharePoint returns a JSON error body in the form `{"error":{"code":"...","message":{"value":"..."}}}`, the client now parses it into a richer variant with the extracted code and message. Raw `SpError::Http` is still returned for non-OData error bodies. Helper methods on `SpError`: `is_precondition_failed()`, `is_throttled()`, `is_forbidden()`, `is_not_found()`, `odata_code()`. Public `extract_odata_error(body)` function for callers that need to parse error bodies themselves.
+- **OData query validator** (`src/odata_validator.rs`): lightweight client-side validation for OData query parameters before they are sent to SharePoint. `validate_filter` checks for blank values and unbalanced single quotes (including `''` escape sequences). `validate_select` and `validate_expand` check for blank or empty field names and unexpected characters. `validate_orderby` validates field name and `asc`/`desc` direction. Top-level `validate_odata_params(filter, select, expand, orderby)` validates all four in one call. Exported as `pub mod odata_validator` from the library crate.
+- **Concurrency limiter** (`src/config.rs`, `src/client/mod.rs`): `SHAREPOINT_MAX_CONCURRENT` env var (default `0` = unlimited) creates a `tokio::sync::Semaphore` on the client. All JSON-response requests (`get`, `post`, `patch`, `delete`, and all write helpers) acquire a permit before sending, capping the number of simultaneous in-flight requests to the SharePoint host. Set to a value like `4` to prevent overwhelming on-prem farms under batch workloads.
+- **Audit log mode** (`src/config.rs`, `src/client/mod.rs`): `SHAREPOINT_AUDIT_LOG=true` (or `=1`) logs every write operation at `INFO` level via `tracing` with the HTTP method, full URL, and auth principal (username for Basic, client ID for AzureAd, or a mode label for other auth types). Covers `post`, `post_bytes`, `post_no_body`, `patch`, `patch_if_match`, `delete`, `delete_if_match`, `delete_override`, `merge`, `merge_if_match`, and `put_bytes`.
+- **Idempotency guidance** in MCP tool descriptions: key write tools now include an "Idempotency:" sentence classifying retry safety — creates are marked NOT safe (would create duplicates), updates are marked conditionally safe (same payload is idempotent), deletes are marked safe (404 on retry = success), and ETag-gated tools explain the re-read-and-retry pattern on 412.
+- 22 new tests: 10 for `SpError` helpers and `extract_odata_error`, 12 for `odata_validator` (filter, select, expand, orderby, and combined param validation).
+
+### Changed
+
+- Total test count: 71 → 93.
+- Version bumped to 2.0.0.
+
+### Fixed
+
+- `SpError::Http` for OData error responses now surfaces the structured code and message directly in the error string instead of the raw JSON body, making log output and error handling significantly more readable.
+
+---
+
 ## [1.9.0] — Microsoft REST Protocol Alignment
 
 ### Added
@@ -22,7 +44,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
-- Total MCP tool count: 173 → 181.
+- Total MCP tool count: 173 → 183.
 - Total test count: 67 → 71.
 - Version bumped to 1.9.0.
 

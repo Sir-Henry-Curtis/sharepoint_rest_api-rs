@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 
 use reqwest::{header, Client, RequestBuilder, Response};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 
 use crate::config::{AuthMode, Config};
-use crate::error::{SpError, SpResult};
+use crate::error::{extract_odata_error, SpError, SpResult};
 
 const ACCEPT_JSON: &str = "application/json;odata=verbose";
 const CONTENT_JSON: &str = "application/json;odata=verbose";
@@ -107,6 +107,8 @@ pub struct SharePointClient {
     http: Client,
     digest: Arc<Mutex<Option<DigestCache>>>,
     azure_token: Arc<Mutex<Option<AzureTokenCache>>>,
+    /// Optional concurrency limiter; `None` means unlimited.
+    concurrency: Option<Arc<Semaphore>>,
 }
 
 impl SharePointClient {
@@ -126,12 +128,18 @@ impl SharePointClient {
         }
 
         let http = builder.build().map_err(SpError::Reqwest)?;
+        let concurrency = if config.max_concurrent > 0 {
+            Some(Arc::new(Semaphore::new(config.max_concurrent)))
+        } else {
+            None
+        };
 
         Ok(Self {
             config: Arc::new(config),
             http,
             digest: Arc::new(Mutex::new(None)),
             azure_token: Arc::new(Mutex::new(None)),
+            concurrency,
         })
     }
 
@@ -237,8 +245,9 @@ impl SharePointClient {
     }
 
     pub async fn post(&self, path: &str, body: &Value) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("POST", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -251,8 +260,9 @@ impl SharePointClient {
     }
 
     pub async fn post_bytes(&self, path: &str, data: bytes::Bytes, content_type: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("POST", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -265,8 +275,9 @@ impl SharePointClient {
     }
 
     pub async fn post_no_body(&self, path: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("POST", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -278,8 +289,9 @@ impl SharePointClient {
     }
 
     pub async fn patch(&self, path: &str, body: &Value) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("PATCH", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .patch(&url)
@@ -293,8 +305,9 @@ impl SharePointClient {
     }
 
     pub async fn delete(&self, path: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("DELETE", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .delete(&url)
@@ -342,7 +355,28 @@ impl SharePointClient {
         Ok(digest_value)
     }
 
+    async fn acquire_permit(&self) -> Option<OwnedSemaphorePermit> {
+        match &self.concurrency {
+            Some(sem) => sem.clone().acquire_owned().await.ok(),
+            None => None,
+        }
+    }
+
+    fn audit(&self, method: &str, url: &str) {
+        if !self.config.audit_log { return; }
+        let principal = match &self.config.auth {
+            crate::config::AuthMode::None => "anonymous",
+            crate::config::AuthMode::Basic { username, .. } => username.as_str(),
+            crate::config::AuthMode::Bearer { .. } => "bearer-token",
+            crate::config::AuthMode::Cookie { .. } => "cookie",
+            crate::config::AuthMode::AzureAd { client_id, .. } => client_id.as_str(),
+            crate::config::AuthMode::Custom(_) => "custom-provider",
+        };
+        tracing::info!(method, url, principal, "SharePoint write operation");
+    }
+
     async fn send_and_parse(&self, rb: RequestBuilder) -> SpResult<Value> {
+        let _permit = self.acquire_permit().await;
         let resp = self.send_with_retry(rb).await?;
         self.check_status_json(resp).await
     }
@@ -399,6 +433,9 @@ impl SharePointClient {
                 self.invalidate_digest().await;
             }
             let body = resp.text().await.unwrap_or_default();
+            if let Some((code, message)) = extract_odata_error(&body) {
+                return Err(SpError::OData { status, code, message });
+            }
             return Err(SpError::Http { status, body });
         }
         let text = resp.text().await.map_err(SpError::Reqwest)?;
@@ -484,8 +521,9 @@ impl SharePointClient {
     /// deploying to those environments.  Like `patch`, this uses `IF-MATCH: *`
     /// (unconditional overwrite).  For ETag-checked updates use `merge_if_match`.
     pub async fn merge(&self, path: &str, body: &Value) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("MERGE", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -504,8 +542,9 @@ impl SharePointClient {
     /// Fails with HTTP 412 if the server-side version does not match `etag`.
     /// Obtain the current ETag from the `__metadata.etag` field of a prior GET response.
     pub async fn merge_if_match(&self, path: &str, etag: &str, body: &Value) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("MERGE", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -525,8 +564,9 @@ impl SharePointClient {
     /// is required on some older SharePoint farms or proxies that block native
     /// DELETE requests.
     pub async fn delete_override(&self, path: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("DELETE", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .post(&url)
@@ -544,8 +584,9 @@ impl SharePointClient {
     /// Fails with HTTP 412 if the resource has been modified since the ETag was read.
     /// Use this instead of `patch` when you want to detect concurrent modifications.
     pub async fn patch_if_match(&self, path: &str, etag: &str, body: &Value) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("PATCH", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .patch(&url)
@@ -562,8 +603,9 @@ impl SharePointClient {
     ///
     /// Fails with HTTP 412 if the resource has been modified since the ETag was read.
     pub async fn delete_if_match(&self, path: &str, etag: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("DELETE", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .delete(&url)
@@ -576,8 +618,9 @@ impl SharePointClient {
 
     /// PUT binary data to a SharePoint REST endpoint (e.g. `$value` for file content).
     pub async fn put_bytes(&self, path: &str, data: bytes::Bytes, content_type: &str) -> SpResult<Value> {
-        let digest = self.request_digest().await?;
         let url = self.api(path);
+        self.audit("PUT", &url);
+        let digest = self.request_digest().await?;
         let rb = self
             .http
             .put(&url)
@@ -631,6 +674,8 @@ mod tests {
             timeout_secs: 5,
             read_only: false,
             max_retries: 0,
+            max_concurrent: 0,
+            audit_log: false,
         }
     }
 

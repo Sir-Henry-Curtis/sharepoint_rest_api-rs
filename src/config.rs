@@ -105,6 +105,8 @@ impl std::fmt::Debug for AuthMode {
 /// | `SHAREPOINT_TIMEOUT_SECS` | `timeout_secs` | `30` |
 /// | `SHAREPOINT_READ_ONLY` | `read_only` | `false` |
 /// | `SHAREPOINT_MAX_RETRIES` | `max_retries` | `3` |
+/// | `SHAREPOINT_MAX_CONCURRENT` | `max_concurrent` | `0` (unlimited) |
+/// | `SHAREPOINT_AUDIT_LOG` | `audit_log` | `false` |
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Base URL of the SharePoint site, e.g. `http://sp.company.com/sites/mysite`.
@@ -124,6 +126,14 @@ pub struct Config {
     /// Retries use exponential backoff (500 ms base, capped at 30 s).
     /// Set to `0` to disable retries entirely. Default: 3.
     pub max_retries: u32,
+    /// Maximum number of concurrent HTTP requests to the SharePoint host.
+    /// A semaphore with this many permits is created when the client is built.
+    /// Set to `0` (the default) for no concurrency limit.
+    pub max_concurrent: usize,
+    /// When `true`, every write operation (POST/PATCH/DELETE) is logged at INFO level
+    /// with the HTTP method, path, and a truncated representation of the auth principal.
+    /// Useful for compliance auditing in production environments.
+    pub audit_log: bool,
 }
 
 impl Config {
@@ -174,6 +184,15 @@ impl Config {
             .and_then(|v| v.parse().ok())
             .unwrap_or(3);
 
+        let max_concurrent = std::env::var("SHAREPOINT_MAX_CONCURRENT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+
+        let audit_log = std::env::var("SHAREPOINT_AUDIT_LOG")
+            .map(|v| v == "1" || v.to_lowercase() == "true")
+            .unwrap_or(false);
+
         Ok(Self {
             site_url,
             auth,
@@ -181,6 +200,8 @@ impl Config {
             timeout_secs,
             read_only,
             max_retries,
+            max_concurrent,
+            audit_log,
         })
     }
 
@@ -310,6 +331,8 @@ mod tests {
             timeout_secs: 30,
             read_only: false,
             max_retries: 0,
+            max_concurrent: 0,
+            audit_log: false,
         };
         assert_eq!(cfg.api_url(), "http://sp.example.com/sites/test/_api");
     }
