@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.5.0] — Auth Completion
+
+### Added
+
+- **`AuthMode::Certificate`** — Azure AD app-only authentication using certificate client assertion (RS256 JWT). Instead of transmitting a client secret, signs a short-lived JWT with an RSA private key. The assertion is exchanged for a bearer token via the `client_credentials` grant and cached with the same expiry logic as `AuthMode::AzureAd`. Requires the new `cert-auth` Cargo feature (enabled by default).
+- **`cert-auth` Cargo feature** (default-on) — gates `jsonwebtoken` v9 as an optional dependency. Disable with `default-features = false` to trim binary size when certificate auth is not needed. When disabled, attempting to use `AuthMode::Certificate` returns a clear compile-time–friendly runtime error with remediation instructions.
+- **`src/device_code.rs`** — standalone Azure AD Device Authorization (device code) flow helpers:
+  - `DeviceCodeFlow` struct — `user_code`, `verification_uri`, `device_code`, `expires_in`, `interval`, `message`.
+  - `begin_device_code_flow(tenant_id, client_id, scope, authority)` — starts the flow and returns a `DeviceCodeFlow` whose `user_code` and `verification_uri` should be displayed to the user.
+  - `poll_device_code_token(flow)` — polls the token endpoint; returns `Ok(None)` while pending, `Ok(Some(token))` when the user completes auth, and `Err` when expired or declined. Does not require a `SharePointClient` instance — intended for bootstrapping interactive sessions.
+- **`aad_error_hint(body)` pub(crate) helper** in `device_code.rs` — classifies AADSTS error codes (`AADSTS700016`, `AADSTS7000215`, `AADSTS700082`, `AADSTS65001`, `AADSTS70011`, `AADSTS900023`, `AADSTS53003`, `AADSTS50053`) into human-readable remediation hints.
+- **Auth diagnostics** — `resolve_azure_token` now appends an `aad_error_hint` to the error message when an AADSTS code is recognised in the response body, making common Azure AD misconfigurations immediately actionable.
+- **NTLM documentation** — `AuthMode` doc comment now explains the three practical options for NTLM / Windows Integrated Auth on SharePoint On-Premises (Basic if IIS allows it, Cookie with a pre-authenticated session, or a custom `TokenProvider` backed by SSPI / `reqwest-ntlm`).
+- **New environment variables**: `SHAREPOINT_CERTIFICATE_PEM` (inline PEM), `SHAREPOINT_CERTIFICATE_PATH` (path to PEM file), `SHAREPOINT_CERTIFICATE_THUMBPRINT` (`x5t` value).
+- **9 new tests**: `from_env_certificate_auth`, `from_env_certificate_missing_thumbprint_errors`, `from_env_certificate_takes_priority_over_secret`, `from_env_azure_ad_missing_secret_errors_with_hint`, `begin_device_code_flow_parses_response`, `poll_device_code_token_returns_none_when_pending`, `poll_device_code_token_returns_token_when_authorized`, `poll_device_code_token_errors_on_declined`, `aad_error_hint_classifies_known_codes`.
+
+### Changed
+
+- `src/config.rs`: `AuthMode` priority order updated to Bearer → Cookie → Basic → Certificate/AzureAd (detected by `SHAREPOINT_TENANT_ID`). When `SHAREPOINT_TENANT_ID` is set, `SHAREPOINT_CERTIFICATE_PEM` / `SHAREPOINT_CERTIFICATE_PATH` triggers certificate auth; otherwise `SHAREPOINT_CLIENT_SECRET` triggers client-secret auth with a clearer error when neither credential is present.
+- `src/client/mod.rs`: `apply_auth` handles `Certificate` variant; `audit()` logs the client ID for cert auth; `resolve_azure_token` injects AADSTS diagnostic hints.
+- `src/lib.rs`: exports `DeviceCodeFlow`, `begin_device_code_flow`, `poll_device_code_token`.
+- Version bumped to 2.5.0.
+
+---
+
 ## [2.4.0] — Safe Workflow Planning and Explanations
 
 ### Added

@@ -160,6 +160,10 @@ impl SharePointClient {
                 let token = self.resolve_azure_token().await?;
                 Ok(rb.bearer_auth(token))
             }
+            AuthMode::Certificate { .. } => {
+                let token = self.resolve_certificate_token().await?;
+                Ok(rb.bearer_auth(token))
+            }
             AuthMode::Custom(provider) => {
                 let token = provider.get_token().await?;
                 Ok(rb.bearer_auth(token))
@@ -203,7 +207,11 @@ impl SharePointClient {
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
-            return Err(SpError::Http { status, body });
+            let hint = crate::device_code::aad_error_hint(&body);
+            if hint.is_empty() {
+                return Err(SpError::Http { status, body });
+            }
+            return Err(SpError::sp(format!("Azure AD token error ({status}): {body}{hint}")));
         }
 
         let json: serde_json::Value = resp.json().await.map_err(SpError::Reqwest)?;
@@ -216,6 +224,115 @@ impl SharePointClient {
 
         *cache = Some(AzureTokenCache { token: access_token.clone(), expires_at });
         Ok(access_token)
+    }
+
+    /// Fetch (or return cached) an Azure AD access token using a certificate assertion.
+    ///
+    /// Signs a short-lived RS256 JWT with the configured RSA private key and exchanges
+    /// it for a bearer token via the `client_credentials` grant. The token is cached
+    /// using the same [`AzureTokenCache`] as [`resolve_azure_token`].
+    ///
+    /// Requires the `cert-auth` Cargo feature (enabled by default).
+    #[cfg(feature = "cert-auth")]
+    async fn resolve_certificate_token(&self) -> SpResult<String> {
+        let mut cache = self.azure_token.lock().await;
+        if let Some(ref c) = *cache {
+            if !c.is_expired() {
+                return Ok(c.token.clone());
+            }
+        }
+
+        let (tenant_id, client_id, private_key_pem, thumbprint, authority, scope) =
+            match &self.config.auth {
+                AuthMode::Certificate {
+                    tenant_id, client_id, private_key_pem,
+                    certificate_thumbprint, authority, scope,
+                } => (
+                    tenant_id.clone(), client_id.clone(), private_key_pem.clone(),
+                    certificate_thumbprint.clone(), authority.clone(), scope.clone(),
+                ),
+                _ => return Err(SpError::sp("resolve_certificate_token called with non-Certificate auth")),
+            };
+
+        let authority_base = authority.as_deref().unwrap_or("https://login.microsoftonline.com");
+        let token_url = format!("{}/{}/oauth2/v2.0/token", authority_base, tenant_id);
+        let scope_str = scope.unwrap_or_else(|| derive_scope(&self.config.site_url));
+
+        // Build the JWT client assertion (RS256, x5t header, 10-minute lifetime)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        #[derive(serde::Serialize)]
+        struct CertClaims {
+            aud: String,
+            iss: String,
+            sub: String,
+            jti: String,
+            nbf: u64,
+            exp: u64,
+        }
+
+        let claims = CertClaims {
+            aud: token_url.clone(),
+            iss: client_id.clone(),
+            sub: client_id.clone(),
+            jti: format!("{:016x}{:016x}", now, now.wrapping_mul(6364136223846793005)),
+            nbf: now,
+            exp: now + 600,
+        };
+
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+        header.x5t = Some(thumbprint);
+
+        let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes())
+            .map_err(|e| SpError::sp(format!("Invalid certificate private key PEM: {e}")))?;
+
+        let assertion = jsonwebtoken::encode(&header, &claims, &key)
+            .map_err(|e| SpError::sp(format!("Failed to sign certificate JWT: {e}")))?;
+
+        let params = [
+            ("grant_type", "client_credentials"),
+            ("client_id", client_id.as_str()),
+            ("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
+            ("client_assertion", assertion.as_str()),
+            ("scope", scope_str.as_str()),
+        ];
+
+        let resp = self.http
+            .post(&token_url)
+            .form(&params)
+            .send()
+            .await
+            .map_err(SpError::Reqwest)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            let hint = crate::device_code::aad_error_hint(&body);
+            return Err(SpError::sp(format!("Azure AD certificate token error ({status}): {body}{hint}")));
+        }
+
+        let json: serde_json::Value = resp.json().await.map_err(SpError::Reqwest)?;
+        let access_token = json["access_token"]
+            .as_str()
+            .ok_or_else(|| SpError::sp("Azure AD certificate token response missing access_token"))?
+            .to_string();
+        let expires_in = json["expires_in"].as_u64().unwrap_or(3600);
+        let expires_at = Instant::now() + Duration::from_secs(expires_in.saturating_sub(60));
+
+        *cache = Some(AzureTokenCache { token: access_token.clone(), expires_at });
+        Ok(access_token)
+    }
+
+    #[cfg(not(feature = "cert-auth"))]
+    async fn resolve_certificate_token(&self) -> SpResult<String> {
+        Err(SpError::sp(
+            "Certificate auth requires the 'cert-auth' Cargo feature. \
+             Add features = [\"cert-auth\"] to your dependency declaration \
+             (or remove default-features = false).",
+        ))
     }
 
     pub async fn get(&self, path: &str) -> SpResult<Value> {
@@ -373,6 +490,7 @@ impl SharePointClient {
             crate::config::AuthMode::Bearer { .. } => "bearer-token",
             crate::config::AuthMode::Cookie { .. } => "cookie",
             crate::config::AuthMode::AzureAd { client_id, .. } => client_id.as_str(),
+            crate::config::AuthMode::Certificate { client_id, .. } => client_id.as_str(),
             crate::config::AuthMode::Custom(_) => "custom-provider",
         };
         tracing::info!(method, url, principal, "SharePoint write operation");

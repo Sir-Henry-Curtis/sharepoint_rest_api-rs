@@ -30,41 +30,85 @@ pub trait TokenProvider: Send + Sync {
 /// Authentication method for the SharePoint REST API client.
 ///
 /// Set exactly one variant. If multiple credentials are present in the environment,
-/// priority order is: Bearer → Cookie → AzureAd → Basic → None.
+/// priority order is: Bearer → Cookie → Basic → Certificate/AzureAd (TENANT_ID present) → None.
+/// When `SHAREPOINT_TENANT_ID` is set, certificate auth is selected if
+/// `SHAREPOINT_CERTIFICATE_PEM` or `SHAREPOINT_CERTIFICATE_PATH` is also present;
+/// otherwise client-secret (`AzureAd`) is used.
+///
+/// # NTLM / Windows Integrated Authentication
+///
+/// Native NTLM is not built in because `reqwest` does not include NTLM by default
+/// and platform SSPI requires OS-specific bindings. Options:
+///
+/// 1. **[`AuthMode::Basic`]** — works if the IIS site has Basic auth enabled.
+/// 2. **[`AuthMode::Cookie`]** — authenticate externally (browser, MSAL.NET) and
+///    pass the resulting `FedAuth` / `rtFa` cookie string.
+/// 3. **[`AuthMode::Custom`]** — implement [`TokenProvider`] backed by the `windows`
+///    crate's SSPI bindings (Windows only) or the `reqwest-ntlm` community crate.
 #[derive(Clone)]
 pub enum AuthMode {
     /// No authentication — suitable for sites with anonymous access or for testing.
     None,
-    /// HTTP Basic authentication (NTLM or forms-based on SharePoint on-premises).
+    /// HTTP Basic authentication (forms-based on SharePoint On-Premises).
     Basic { username: String, password: String },
     /// Static OAuth2 / bearer token. The token is sent as-is and never refreshed.
     Bearer { token: String },
     /// Cookie-based authentication. Provide the full `Cookie` header value,
     /// e.g. `"FedAuth=abc123; rtFa=xyz"`.
     Cookie { value: String },
-    /// Azure AD application identity (client credentials flow). Tokens are fetched
-    /// automatically and cached until 60 seconds before expiry.
+    /// Azure AD application identity (client credentials — client secret flow).
     ///
-    /// Requires an app registration with SharePoint `Sites.Selected` (or broader)
-    /// application permission and admin consent.
+    /// Tokens are fetched automatically and cached until 60 seconds before expiry.
+    /// Requires an app registration with `Sites.Selected` (or broader) permission
+    /// and admin consent.
     AzureAd {
-        /// Azure AD tenant ID (a GUID or primary domain, e.g. `contoso.onmicrosoft.com`).
+        /// Azure AD tenant ID (GUID or primary domain, e.g. `contoso.onmicrosoft.com`).
         tenant_id: String,
         /// App registration client ID.
         client_id: String,
         /// App registration client secret.
         client_secret: String,
-        /// Azure AD authority base URL. Defaults to `https://login.microsoftonline.com`.
-        /// Override for national clouds:
-        /// - GCC High / DoD: `https://login.microsoftonline.us`
-        /// - China: `https://login.chinacloudapi.cn`
+        /// Authority base URL. Defaults to `https://login.microsoftonline.com`.
+        /// Override for national clouds (GCC High: `…microsoftonline.us`,
+        /// China: `…chinacloudapi.cn`).
         authority: Option<String>,
         /// OAuth2 scope. Defaults to `{scheme}://{host}/.default` derived from `site_url`.
-        /// Override if your SharePoint URL doesn't match the registered app's audience.
+        scope: Option<String>,
+    },
+    /// Azure AD application identity (client credentials — certificate assertion flow).
+    ///
+    /// Signs a short-lived RS256 JWT with an RSA private key instead of sending a
+    /// client secret. Preferred for production: rotating certificates is safer than
+    /// rotating secrets, and certificates are never transmitted over the wire.
+    ///
+    /// Requires the `cert-auth` Cargo feature (enabled by default).
+    ///
+    /// # Preparing the thumbprint (`certificate_thumbprint` / `x5t`)
+    ///
+    /// Compute the SHA-1 fingerprint of the **DER-encoded** certificate, then
+    /// base64url-encode (no padding) the raw bytes:
+    ///
+    /// ```sh
+    /// openssl x509 -in cert.pem -outform DER | openssl dgst -sha1 -binary | base64 | tr '+/' '-_' | tr -d '='
+    /// ```
+    Certificate {
+        /// Azure AD tenant ID.
+        tenant_id: String,
+        /// App registration client ID.
+        client_id: String,
+        /// PEM-encoded RSA private key (PKCS#1 `BEGIN RSA PRIVATE KEY` or
+        /// PKCS#8 `BEGIN PRIVATE KEY` format).
+        private_key_pem: String,
+        /// SHA-1 thumbprint of the certificate, base64url-encoded without padding
+        /// (the `x5t` JWT header claim).
+        certificate_thumbprint: String,
+        /// Authority base URL (same as [`AzureAd`](AuthMode::AzureAd)).
+        authority: Option<String>,
+        /// OAuth2 scope (same as [`AzureAd`](AuthMode::AzureAd)).
         scope: Option<String>,
     },
     /// Custom async token provider. The client calls [`TokenProvider::get_token`] before
-    /// every request. Your implementation controls caching and refresh.
+    /// every request. Your implementation controls caching, refresh, and persistence.
     Custom(Arc<dyn TokenProvider>),
 }
 
@@ -78,6 +122,9 @@ impl std::fmt::Debug for AuthMode {
             Self::AzureAd { tenant_id, client_id, .. } => {
                 write!(f, "AzureAd {{ tenant_id: {tenant_id:?}, client_id: {client_id:?}, .. }}")
             }
+            Self::Certificate { tenant_id, client_id, .. } => {
+                write!(f, "Certificate {{ tenant_id: {tenant_id:?}, client_id: {client_id:?}, .. }}")
+            }
             Self::Custom(_) => write!(f, "Custom(..)"),
         }
     }
@@ -89,16 +136,19 @@ impl std::fmt::Debug for AuthMode {
 ///
 /// # Environment variables
 ///
-/// | Variable | Field | Default |
-/// |----------|-------|---------|
+/// | Variable | Field / Auth | Default |
+/// |----------|-------------|---------|
 /// | `SHAREPOINT_URL` | `site_url` | *(required)* |
 /// | `SHAREPOINT_TOKEN` | Bearer auth | — |
 /// | `SHAREPOINT_COOKIE` | Cookie auth | — |
 /// | `SHAREPOINT_USERNAME` | Basic auth username | — |
 /// | `SHAREPOINT_PASSWORD` | Basic auth password | — |
-/// | `SHAREPOINT_TENANT_ID` | Azure AD tenant ID | — |
-/// | `SHAREPOINT_CLIENT_ID` | Azure AD client ID | — |
-/// | `SHAREPOINT_CLIENT_SECRET` | Azure AD client secret | — |
+/// | `SHAREPOINT_TENANT_ID` | AzureAd / Certificate tenant ID | — |
+/// | `SHAREPOINT_CLIENT_ID` | AzureAd / Certificate client ID | — |
+/// | `SHAREPOINT_CLIENT_SECRET` | AzureAd client secret | — |
+/// | `SHAREPOINT_CERTIFICATE_PEM` | Certificate: PEM key (inline) | — |
+/// | `SHAREPOINT_CERTIFICATE_PATH` | Certificate: path to PEM key file | — |
+/// | `SHAREPOINT_CERTIFICATE_THUMBPRINT` | Certificate: x5t (base64url SHA-1) | — |
 /// | `SHAREPOINT_AUTHORITY` | Azure AD authority URL | `https://login.microsoftonline.com` |
 /// | `SHAREPOINT_SCOPE` | OAuth2 scope | `{scheme}://{host}/.default` |
 /// | `SHAREPOINT_TLS_INSECURE` | `tls_accept_invalid` | `false` |
@@ -157,11 +207,32 @@ impl Config {
         } else if let Ok(tenant_id) = std::env::var("SHAREPOINT_TENANT_ID") {
             let client_id = std::env::var("SHAREPOINT_CLIENT_ID")
                 .map_err(|_| crate::error::SpError::sp("SHAREPOINT_CLIENT_ID is required when SHAREPOINT_TENANT_ID is set"))?;
-            let client_secret = std::env::var("SHAREPOINT_CLIENT_SECRET")
-                .map_err(|_| crate::error::SpError::sp("SHAREPOINT_CLIENT_SECRET is required when SHAREPOINT_TENANT_ID is set"))?;
             let authority = std::env::var("SHAREPOINT_AUTHORITY").ok();
             let scope = std::env::var("SHAREPOINT_SCOPE").ok();
-            AuthMode::AzureAd { tenant_id, client_id, client_secret, authority, scope }
+
+            // Certificate auth: triggered by SHAREPOINT_CERTIFICATE_PEM (inline) or
+            // SHAREPOINT_CERTIFICATE_PATH (path to a PEM file).
+            let cert_pem = std::env::var("SHAREPOINT_CERTIFICATE_PEM").ok()
+                .or_else(|| {
+                    std::env::var("SHAREPOINT_CERTIFICATE_PATH").ok()
+                        .and_then(|p| std::fs::read_to_string(p).ok())
+                });
+
+            if let Some(private_key_pem) = cert_pem {
+                let certificate_thumbprint = std::env::var("SHAREPOINT_CERTIFICATE_THUMBPRINT")
+                    .map_err(|_| crate::error::SpError::sp(
+                        "SHAREPOINT_CERTIFICATE_THUMBPRINT is required for certificate auth \
+                         (base64url-encoded SHA-1 of the DER certificate)"
+                    ))?;
+                AuthMode::Certificate { tenant_id, client_id, private_key_pem, certificate_thumbprint, authority, scope }
+            } else {
+                let client_secret = std::env::var("SHAREPOINT_CLIENT_SECRET")
+                    .map_err(|_| crate::error::SpError::sp(
+                        "SHAREPOINT_CLIENT_SECRET is required when SHAREPOINT_TENANT_ID is set \
+                         (or set SHAREPOINT_CERTIFICATE_PEM / SHAREPOINT_CERTIFICATE_PATH for certificate auth)"
+                    ))?;
+                AuthMode::AzureAd { tenant_id, client_id, client_secret, authority, scope }
+            }
         } else {
             AuthMode::None
         };
@@ -230,6 +301,8 @@ mod tests {
             "SHAREPOINT_URL", "SHAREPOINT_TOKEN", "SHAREPOINT_COOKIE",
             "SHAREPOINT_USERNAME", "SHAREPOINT_PASSWORD",
             "SHAREPOINT_TENANT_ID", "SHAREPOINT_CLIENT_ID", "SHAREPOINT_CLIENT_SECRET",
+            "SHAREPOINT_CERTIFICATE_PEM", "SHAREPOINT_CERTIFICATE_PATH",
+            "SHAREPOINT_CERTIFICATE_THUMBPRINT",
             "SHAREPOINT_AUTHORITY", "SHAREPOINT_SCOPE",
             "SHAREPOINT_TLS_INSECURE", "SHAREPOINT_TIMEOUT_SECS",
             "SHAREPOINT_READ_ONLY", "SHAREPOINT_MAX_RETRIES",
@@ -392,6 +465,63 @@ mod tests {
             std::env::set_var("SHAREPOINT_CLIENT_SECRET", "my-secret");
             let cfg = Config::from_env().unwrap();
             assert!(matches!(cfg.auth, AuthMode::Bearer { .. }));
+        });
+    }
+
+    #[test]
+    fn from_env_certificate_auth() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            std::env::set_var("SHAREPOINT_TENANT_ID", "tenant-xyz");
+            std::env::set_var("SHAREPOINT_CLIENT_ID", "client-abc");
+            std::env::set_var("SHAREPOINT_CERTIFICATE_PEM", "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----");
+            std::env::set_var("SHAREPOINT_CERTIFICATE_THUMBPRINT", "AABBCC==");
+            let cfg = Config::from_env().unwrap();
+            assert!(matches!(&cfg.auth, AuthMode::Certificate {
+                tenant_id, client_id, certificate_thumbprint, ..
+            } if tenant_id == "tenant-xyz"
+                && client_id == "client-abc"
+                && certificate_thumbprint == "AABBCC=="));
+        });
+    }
+
+    #[test]
+    fn from_env_certificate_missing_thumbprint_errors() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            std::env::set_var("SHAREPOINT_TENANT_ID", "tenant-xyz");
+            std::env::set_var("SHAREPOINT_CLIENT_ID", "client-abc");
+            std::env::set_var("SHAREPOINT_CERTIFICATE_PEM", "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----");
+            // thumbprint intentionally absent
+            let err = Config::from_env().unwrap_err();
+            assert!(err.to_string().contains("THUMBPRINT"));
+        });
+    }
+
+    #[test]
+    fn from_env_certificate_takes_priority_over_secret() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            std::env::set_var("SHAREPOINT_TENANT_ID", "tenant-xyz");
+            std::env::set_var("SHAREPOINT_CLIENT_ID", "client-abc");
+            std::env::set_var("SHAREPOINT_CLIENT_SECRET", "my-secret");
+            std::env::set_var("SHAREPOINT_CERTIFICATE_PEM", "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----");
+            std::env::set_var("SHAREPOINT_CERTIFICATE_THUMBPRINT", "AABBCC==");
+            let cfg = Config::from_env().unwrap();
+            assert!(matches!(cfg.auth, AuthMode::Certificate { .. }));
+        });
+    }
+
+    #[test]
+    fn from_env_azure_ad_missing_secret_errors_with_hint() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            std::env::set_var("SHAREPOINT_TENANT_ID", "my-tenant");
+            std::env::set_var("SHAREPOINT_CLIENT_ID", "my-client");
+            // Neither secret nor certificate PEM present
+            let err = Config::from_env().unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("CLIENT_SECRET") || msg.contains("CERTIFICATE"));
         });
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "sharepoint-mcp"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
 description = "SharePoint On-Premises REST API client library and MCP server"
 license = "MIT"
@@ -18,7 +18,10 @@ required-features = ["mcp"]
 [features]
 # `mcp` enables the MCP server layer (rmcp, schemars, anyhow, tracing-subscriber).
 # Disable it to use the library as a plain async HTTP client without MCP overhead.
-default = ["mcp"]
+# `cert-auth` enables Azure AD certificate (client-assertion) auth via jsonwebtoken.
+# Disable to trim binary size when certificate auth is not needed.
+default = ["mcp", "cert-auth"]
+cert-auth = ["dep:jsonwebtoken"]
 mcp = ["dep:rmcp", "dep:schemars", "dep:anyhow", "dep:tracing-subscriber"]
 # `http` adds the HTTP/SSE transport for LiteLLM and other MCP hosts that prefer HTTP.
 # Implies `mcp`.
@@ -37,6 +40,9 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 bytes = "1"
 tokio-util = { version = "0.7", features = ["io"] }
+
+# Certificate auth — optional (feature = "cert-auth")
+jsonwebtoken = { version = "9", optional = true }
 
 # MCP layer — optional (feature = "mcp")
 rmcp = { version = "1", features = ["server", "transport-io", "schemars"], optional = true }

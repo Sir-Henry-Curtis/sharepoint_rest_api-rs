@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.4.0)
+## Current State (v2.5.0)
 
-200 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning (schema inspection, field validation, update preview, permission explanation, changes digest, stale content). Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 135 passing tests, GitHub Actions CI.
+200 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, and safe workflow planning (schema inspection, field validation, update preview, permission explanation, changes digest, stale content). Multi-transport (stdio + HTTP/SSE), 7 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, Azure AD certificate assertion, device code flow bootstrap, custom `TokenProvider`), Docker/LiteLLM integration, read-only mode, AI-guided responses, 144 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, and schema-aware workflow planning tools — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, and schema-aware workflow planning tools — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M20 (v0.2.0–v2.4.0). **Next:** targeted gap-closure milestones for auth, taxonomy, tenant administration, and batch/performance work.
+**Completed milestones:** M1–M21 (v0.2.0–v2.5.0). **Next:** M22 — Deep Taxonomy and Managed Metadata.
 
 ---
 
@@ -502,25 +502,25 @@ Acceptance criteria:
 - Broad write operations can be planned and previewed before being applied. ✅
 - Read-only mode prevents all apply-style tools from making HTTP write calls. ✅
 
-### Milestone 21 — Auth Completion (v2.5.0)
+### Milestone 21 — Auth Completion ✅ (v2.5.0)
 
 **Goal:** Close the authentication gap with the Python client for enterprise and desktop scenarios.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add certificate auth provider | PEM private key + thumbprint for Azure AD app-only auth | planned |
-| Add device-code auth helper | Useful for local CLI/bootstrap workflows without browser automation | planned |
-| Add interactive auth helper | Optional library-only helper for desktop apps; MCP server should remain non-interactive by default | planned |
-| Add optional NTLM provider research spike | Determine whether native SSPI/GSSAPI or a crate-backed provider is viable with current TLS stack | research |
-| Add token cache interface | Let callers persist tokens outside process memory without this crate storing secrets by default | planned |
-| Add auth diagnostics | Clear messages for bad tenant, missing admin consent, wrong cloud, expired secret, and blocked conditional access | planned |
-| Add examples | Client credentials, certificate auth, custom provider, device-code bootstrap | planned |
+| Add certificate auth provider | `AuthMode::Certificate` — RS256 JWT assertion, `cert-auth` feature | done |
+| Add device-code auth helper | `begin_device_code_flow` / `poll_device_code_token` in `src/device_code.rs` | done |
+| Add interactive auth helper | Skipped — incompatible with non-interactive MCP server model | deferred |
+| Add optional NTLM provider research spike | Documented in `AuthMode` NTLM note; native SSPI not viable without platform deps | done |
+| Add token cache interface | `AuthMode::Custom(Arc<dyn TokenProvider>)` already covers this; custom provider pattern documented | done |
+| Add auth diagnostics | `aad_error_hint()` classifies AADSTS codes; wired into `resolve_azure_token` and cert token resolution | done |
+| Add examples | Deferred to a dedicated examples milestone | deferred |
 
 Acceptance criteria:
 
-- SharePoint Online app-only auth can be done with either secret or certificate.
-- Local users can bootstrap a token without manually pasting bearer tokens.
-- On-prem users have a documented answer for Basic, cookie, bearer, and NTLM constraints.
+- SharePoint Online app-only auth can be done with either secret or certificate. ✅
+- Local users can bootstrap a token without manually pasting bearer tokens. ✅
+- On-prem users have a documented answer for Basic, cookie, bearer, and NTLM constraints. ✅
 
 ### Milestone 22 — Deep Taxonomy and Managed Metadata (v2.6.0)
 
