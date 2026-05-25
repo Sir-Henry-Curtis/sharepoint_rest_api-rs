@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.9.0)
+## Current State (v3.0.0)
 
-257 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), and site governance reporting. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 161 passing tests, GitHub Actions CI.
+274 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), site governance reporting, classic workflow discovery and control (templates, associations, instances, start/terminate), user custom actions (web- and site-scoped), site analytics, audit log configuration, and in-place records management. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 175 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, a full managed metadata / term store API, advanced page/wiki/document-set operations, and tenant admin helpers with automatic admin-URL routing for SPO — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, a full managed metadata / term store API, advanced page/wiki/document-set operations, tenant admin helpers with automatic admin-URL routing for SPO, classic workflow management, user custom action CRUD, site analytics/audit, and in-place records compliance — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M25 (v0.2.0–v2.9.0). **Next:** M26 — Long-Tail SharePoint Domain Coverage.
+**Completed milestones:** M1–M26 (v0.2.0–v3.0.0).
 
 ---
 
@@ -607,26 +607,32 @@ Acceptance criteria:
 - Large uploads and downloads can survive long-running workflows.
 - Batch failures are reported per subrequest with enough detail to retry safely.
 
-### Milestone 26 — Long-Tail SharePoint Domain Coverage (v3.0.0+)
+### Milestone 26 — Long-Tail SharePoint Domain Coverage ✅ (v3.0.0)
 
 **Goal:** Deliberately choose which lower-frequency Python domains deserve wrappers and which should remain raw calls.
 
-| Domain | Candidate scope | Status |
-|--------|-----------------|--------|
-| Custom actions | User custom actions CRUD for scripts/links/ribbon integrations | evaluate |
-| Secure Store | Read/manage target applications where permissions allow | evaluate |
-| Workflows / workflow services | Classic workflow services for on-prem deployments | evaluate |
-| Marketplace and app principal management | App metadata, permissions, and app principal lifecycle | evaluate |
-| Content Center / Syntex | Model listing/publication and content center integration | evaluate |
-| Migration / mount / large operation APIs | Only wrap if a real automation use case appears | evaluate |
-| Analytics and audit | Site/page analytics, audit exports, activity signals | evaluate |
-| Compliance and governance | Labels, policies, governance reports where stable | evaluate |
+| Domain | Candidate scope | Decision | Status |
+|--------|-----------------|----------|--------|
+| Custom actions | User custom actions CRUD for scripts/links/ribbon integrations | WRAP | ✅ done |
+| Workflows / workflow services | Classic workflow services for on-prem deployments | WRAP | ✅ done |
+| Analytics and audit | Site/page analytics, audit exports, audit mask settings | WRAP | ✅ done |
+| Compliance and governance | In-place records management, item record status | WRAP | ✅ done |
+| Secure Store | Read/manage target applications | raw endpoint guidance | out of scope (no stable public REST) |
+| Marketplace and app principal management | App metadata, permissions, app principal lifecycle | raw endpoint guidance | out of scope (Graph-preferred) |
+| Content Center / Syntex | Model listing/publication and content center integration | explicitly out of scope | no stable on-prem REST surface |
+| Migration / mount / large operation APIs | Only wrap if a real automation use case appears | explicitly out of scope | deferred until use case appears |
+
+**Delivered (18 new tools, 256 → 274):**
+
+- `src/client/customactions.rs` — `get_web_custom_actions`, `get_site_custom_actions`, `add_web_custom_action`, `delete_web_custom_action`, `add_site_custom_action`, `delete_site_custom_action`
+- `src/client/workflows.rs` — `get_workflow_templates`, `get_list_workflow_associations`, `get_list_item_workflow_instances`, `get_web_workflow_instances`, `terminate_workflow_instance`, `start_list_item_workflow`
+- `src/client/analytics.rs` — `get_site_usage`, `get_audit_settings`, `set_audit_settings`, `set_audit_settings_full`, `declare_item_as_record`, `undeclare_item_from_record`, `get_item_record_status`
 
 Acceptance criteria:
 
-- Each long-tail domain has a decision: wrapper now, raw endpoint guidance, or explicitly out of scope.
-- Wrappers are added only when they serve repeated real workflows.
-- The parity matrix remains honest about domains intentionally left uncovered.
+- Each long-tail domain has a decision: wrapper now, raw endpoint guidance, or explicitly out of scope. ✅
+- Wrappers are added only when they serve repeated real workflows. ✅
+- The parity matrix remains honest about domains intentionally left uncovered. ✅
 
 ### Deferred or Explicitly Out of Scope
 
@@ -677,7 +683,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 23 — Advanced Content, Pages, and Publishing | v2.7.0 | ✅ |
 | 24 — Tenant Admin and SharePoint Online Services | v2.8.0 | ✅ |
 | 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | ✅ |
-| 26 — Long-Tail SharePoint Domain Coverage | v3.0.0+ | evaluate |
+| 26 — Long-Tail SharePoint Domain Coverage | v3.0.0 | ✅ |
 
 **Historical estimate through v1.0:** ~4–5 weeks of focused work.
 

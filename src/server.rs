@@ -977,6 +977,78 @@ pub struct RemoveExternalUsersParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AddCustomActionParams {
+    #[schemars(description = "Display title for the custom action")]
+    pub title: String,
+    #[schemars(description = "Location: 'ScriptLink', 'CommandUI.Ribbon', 'EditControlBlock', or 'ClientSideExtension.ApplicationCustomizer'")]
+    pub location: String,
+    #[schemars(description = "Optional description")]
+    pub description: Option<String>,
+    #[schemars(description = "Ordering sequence among actions at the same location (default 100)")]
+    pub sequence: Option<u32>,
+    #[schemars(description = "Server-relative URL of JS/CSS to inject (for ScriptLink)")]
+    pub script_src: Option<String>,
+    #[schemars(description = "Inline JavaScript to execute (alternative to script_src)")]
+    pub script_block: Option<String>,
+    #[schemars(description = "XML for ribbon/ECB customisations (CommandUIExtension)")]
+    pub command_ui_extension: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CustomActionIdParam {
+    #[schemars(description = "GUID of the custom action (from sp_get_web_custom_actions or sp_get_site_custom_actions)")]
+    pub action_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct WorkflowAssociationsParams {
+    #[schemars(description = "Display name of the list or library to query workflow associations for")]
+    pub list_title: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct WorkflowInstancesParams {
+    #[schemars(description = "Display name of the list containing the item")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID to retrieve workflow instances for")]
+    pub item_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TerminateWorkflowParams {
+    #[schemars(description = "GUID of the workflow instance to terminate (from sp_get_list_item_workflow_instances)")]
+    pub instance_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct StartWorkflowParams {
+    #[schemars(description = "Workflow association GUID from sp_get_list_workflow_associations")]
+    pub association_id: String,
+    #[schemars(description = "GUID of the list (from the workflow association response)")]
+    pub list_id: String,
+    #[schemars(description = "Integer item ID to start the workflow on")]
+    pub item_id: u64,
+    #[schemars(description = "Optional workflow initiation parameters as a JSON object")]
+    pub params: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetAuditSettingsParams {
+    #[schemars(description = "Audit event bitmask (sum of flags: 1=CheckOut, 2=CheckIn, 4=View, 8=Delete, 16=Update, 256=SecurityChange, 14575=All)")]
+    pub audit_mask: u32,
+    #[schemars(description = "Log trimming retention in days (0 = never trim)")]
+    pub trimming_days: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RecordManagementParams {
+    #[schemars(description = "Display name of the list containing the item")]
+    pub list_title: String,
+    #[schemars(description = "Integer item ID to declare/undeclare as a record")]
+    pub item_id: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuerySuggestionsParams {
     #[schemars(description = "Partial query string to get completions for")]
     pub query: String,
@@ -3820,6 +3892,141 @@ impl SharePointServer {
             "For each stale file, use sp_get_file_card to inspect metadata or sp_extract_text to review content. Consider using sp_delete_file or sp_move_file to archive.",
             "Report the count of stale files found, the oldest file's last_modified date, and total size_bytes. Offer to review or archive the top results.",
         )
+    }
+
+    // ── Custom actions — M26 ──────────────────────────────────────────────────
+
+    #[tool(description = "List all user custom actions registered on the current web (site). Returns Id, Title, Location, ScriptSrc, ScriptBlock, Sequence, and Description. Compatible with SP 2010+.")]
+    async fn sp_get_web_custom_actions(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_web_custom_actions().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all user custom actions registered on the site collection. Site-collection actions are visible to all webs in the collection. Compatible with SP 2010+.")]
+    async fn sp_get_site_custom_actions(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_custom_actions().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Add a user custom action to the current web. location: 'ScriptLink' (inject JS/CSS), 'CommandUI.Ribbon' (ribbon button), 'EditControlBlock' (context menu), 'ClientSideExtension.ApplicationCustomizer' (SPFx, SP 2019+/Online). Returns the new action including its Id GUID.")]
+    async fn sp_add_web_custom_action(&self, Parameters(p): Parameters<AddCustomActionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_web_custom_action(
+            &p.title, &p.location, p.description.as_deref(),
+            p.sequence, p.script_src.as_deref(),
+            p.script_block.as_deref(), p.command_ui_extension.as_deref()
+        ).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a web-scoped custom action by its GUID (from sp_get_web_custom_actions).")]
+    async fn sp_delete_web_custom_action(&self, Parameters(p): Parameters<CustomActionIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_web_custom_action(&p.action_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Add a user custom action to the site collection. Site-collection actions are visible to all webs. Same parameters as sp_add_web_custom_action.")]
+    async fn sp_add_site_custom_action(&self, Parameters(p): Parameters<AddCustomActionParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.add_site_custom_action(
+            &p.title, &p.location, p.description.as_deref(),
+            p.sequence, p.script_src.as_deref(),
+            p.script_block.as_deref(), p.command_ui_extension.as_deref()
+        ).await);
+        ok(v)
+    }
+
+    #[tool(description = "Delete a site-collection-scoped custom action by its GUID (from sp_get_site_custom_actions).")]
+    async fn sp_delete_site_custom_action(&self, Parameters(p): Parameters<CustomActionIdParam>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.delete_site_custom_action(&p.action_id).await);
+        ok(v)
+    }
+
+    // ── Workflows — M26 ──────────────────────────────────────────────────────
+
+    #[tool(description = "List all SP 2010 workflow templates available on the current web. Returns Id, Name, and IsDeclarative for each template. Compatible with SP 2013+.")]
+    async fn sp_get_workflow_templates(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_workflow_templates().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List workflow associations on a list or library. Returns association Id (GUID needed to start workflows), Name, ListId, Enabled, and history/task list references. Compatible with SP 2013+.")]
+    async fn sp_get_list_workflow_associations(&self, Parameters(p): Parameters<WorkflowAssociationsParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_workflow_associations(&p.list_title).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List workflow instances currently running or completed on a specific list item. Returns instance Id, Status, StatusDescription, and start time. Compatible with SP 2013+.")]
+    async fn sp_get_list_item_workflow_instances(&self, Parameters(p): Parameters<WorkflowInstancesParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_list_item_workflow_instances(&p.list_title, p.item_id).await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "List all workflow instances across the current web. Useful for a site-wide workflow health overview. Compatible with SP 2013+.")]
+    async fn sp_get_web_workflow_instances(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_web_workflow_instances().await);
+        ok_vec(v)
+    }
+
+    #[tool(description = "Terminate (cancel) a running workflow instance by its GUID. The instance GUID comes from sp_get_list_item_workflow_instances. Termination cannot be undone. Compatible with SP 2013+.")]
+    async fn sp_terminate_workflow_instance(&self, Parameters(p): Parameters<TerminateWorkflowParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.terminate_workflow_instance(&p.instance_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Start a workflow on a list item by its association GUID. Obtain association_id from sp_get_list_workflow_associations and list_id from the same response. Compatible with SP 2013+.")]
+    async fn sp_start_list_item_workflow(&self, Parameters(p): Parameters<StartWorkflowParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.start_list_item_workflow(&p.association_id, &p.list_id, p.item_id, p.params).await);
+        ok(v)
+    }
+
+    // ── Analytics and compliance — M26 ────────────────────────────────────────
+
+    #[tool(description = "Get basic usage statistics for the site collection: Bandwidth (bytes), Hits, Storage (bytes), StoragePercentageUsed, and Visits. Compatible with SP 2013+.")]
+    async fn sp_get_site_usage(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_site_usage().await);
+        ok(v)
+    }
+
+    #[tool(description = "Get the current audit event settings for the site collection: AuditMaskType bitmask and log trimming retention days. Flag values: 1=CheckOut, 2=CheckIn, 4=View, 8=Delete, 16=Update, 256=SecurityChange, 14575=All. Compatible with SP 2010+.")]
+    async fn sp_get_audit_settings(&self) -> CallToolResult {
+        let v = try_sp!(self.client.get_audit_settings().await);
+        ok(v)
+    }
+
+    #[tool(description = "Update the audit event bitmask (and optionally the log trimming period) for the site collection. audit_mask is a sum of flags: 1=CheckOut, 2=CheckIn, 4=View, 8=Delete, 16=Update, 256=SecurityChange, 14575=All. trimming_days=0 means never trim. Compatible with SP 2010+.")]
+    async fn sp_set_audit_settings(&self, Parameters(p): Parameters<SetAuditSettingsParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = if let Some(days) = p.trimming_days {
+            try_sp!(self.client.set_audit_settings_full(p.audit_mask, days).await)
+        } else {
+            try_sp!(self.client.set_audit_settings(p.audit_mask).await)
+        };
+        ok(v)
+    }
+
+    #[tool(description = "Declare a list item as an in-place record. The item stays in place but is locked from modification per the site's record policy. Requires the In-Place Records Management feature. Compatible with SP 2013+.")]
+    async fn sp_declare_item_as_record(&self, Parameters(p): Parameters<RecordManagementParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.declare_item_as_record(&p.list_title, p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Undeclare an in-place record, restoring normal edit and delete permissions. Requires the In-Place Records Management feature and sufficient permissions. Compatible with SP 2013+.")]
+    async fn sp_undeclare_item_from_record(&self, Parameters(p): Parameters<RecordManagementParams>) -> CallToolResult {
+        guard_write!(self);
+        let v = try_sp!(self.client.undeclare_item_from_record(&p.list_title, p.item_id).await);
+        ok(v)
+    }
+
+    #[tool(description = "Check whether a list item is declared as an in-place record. Returns ComplianceAssetId and _IsRecord fields. Compatible with SP 2013+.")]
+    async fn sp_get_item_record_status(&self, Parameters(p): Parameters<RecordManagementParams>) -> CallToolResult {
+        let v = try_sp!(self.client.get_item_record_status(&p.list_title, p.item_id).await);
+        ok(v)
     }
 
     // ── Utility ───────────────────────────────────────────────────────────────

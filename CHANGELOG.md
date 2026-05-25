@@ -4,6 +4,36 @@ All notable changes to this project are documented here.
 
 ---
 
+## [3.0.0] — Long-Tail SharePoint Domain Coverage
+
+### Added
+
+- **`src/client/customactions.rs`** — new module with 6 client methods for web- and site-scoped user custom actions:
+  - `get_web_custom_actions` / `get_site_custom_actions` — list custom actions at web or site collection scope.
+  - `add_web_custom_action` / `add_site_custom_action` — inject ScriptLink, ribbon buttons, ECB items, or SPFx app customizers.
+  - `delete_web_custom_action` / `delete_site_custom_action` — remove by GUID.
+- **`src/client/workflows.rs`** — new module with 6 client methods for classic SharePoint workflow management:
+  - `get_workflow_templates` — list SP 2010 workflow templates on the web.
+  - `get_list_workflow_associations` — list workflow associations (with subscription GUIDs) for a list.
+  - `get_list_item_workflow_instances` / `get_web_workflow_instances` — inspect running/completed instances.
+  - `terminate_workflow_instance` — cancel a running instance via SP 2013 workflow interop.
+  - `start_list_item_workflow` — start a workflow on a list item by association GUID.
+- **`src/client/analytics.rs`** — new module with 7 client methods for site analytics, audit, and records compliance:
+  - `get_site_usage` — bandwidth, hits, storage, and visit statistics.
+  - `get_audit_settings` / `set_audit_settings` / `set_audit_settings_full` — read and update the audit event bitmask and log trimming retention period.
+  - `declare_item_as_record` / `undeclare_item_from_record` — in-place records management without moving items to a Records Center.
+  - `get_item_record_status` — check whether an item is currently declared as a record.
+- **18 new MCP tools** (256 → 274): `sp_get_web_custom_actions`, `sp_get_site_custom_actions`, `sp_add_web_custom_action`, `sp_delete_web_custom_action`, `sp_add_site_custom_action`, `sp_delete_site_custom_action`, `sp_get_workflow_templates`, `sp_get_list_workflow_associations`, `sp_get_list_item_workflow_instances`, `sp_get_web_workflow_instances`, `sp_terminate_workflow_instance`, `sp_start_list_item_workflow`, `sp_get_site_usage`, `sp_get_audit_settings`, `sp_set_audit_settings`, `sp_declare_item_as_record`, `sp_undeclare_item_from_record`, `sp_get_item_record_status`.
+- **9 new tests** in the three new modules: 3 in `customactions.rs`, 3 in `workflows.rs`, 3 in `analytics.rs`.
+
+### Changed
+
+- `src/client/mod.rs`: added `pub mod analytics`, `pub mod customactions`, `pub mod workflows`.
+- `src/server.rs`: 8 new param structs for M26 operations (`AddCustomActionParams`, `CustomActionIdParam`, `WorkflowAssociationsParams`, `WorkflowInstancesParams`, `TerminateWorkflowParams`, `StartWorkflowParams`, `SetAuditSettingsParams`, `RecordManagementParams`).
+- Version bumped to 3.0.0.
+
+---
+
 ## [2.9.0] — Advanced File, Batch, and Bulk Operations
 
 ### Added
