@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 
 ---
 
+## [2.2.0] — Model-Ready Resolution and Handles
+
+### Added
+
+- **Resource handle system** (`src/client/resolver.rs`): opaque `spx:<base64url-json>` handles encode a resource type and primary value (plus optional secondary value for `item` handles). Public API: `make_handle(type, value)`, `make_handle2(type, value, value2)`, `parse_handle(handle) -> Option<(type, value, Option<value2>)>`. Supported types: `web`, `list`, `list-id`, `item`, `file`, `folder`, `user`, `user-id`, `group`, `group-id`.
+- **`Candidate` struct**: returned by all resolver methods. Fields: `handle`, `resource_type`, `title`, `url`, `confidence` (0.0–1.0), `next_tool`, `next_hint`. Confidence bands: 1.0 = exact, 0.85 = prefix match, 0.7 = substring, 0.6 = all words, 0.25–0.55 = partial word, 0.0 = no match.
+- **`similarity(query, candidate) -> f64`**: case-insensitive multi-band scoring function.
+- **`resolve_lists(query, max)`**: scans all site lists and returns ranked `Candidate` objects.
+- **`resolve_files(query, max)`**: runs a KQL search and returns ranked file candidates with server-relative URLs and handles.
+- **`resolve_users_or_groups(query, max)`**: queries the People Picker service and returns ranked user/group candidates.
+- **`inspect_handle(handle)`**: decodes an `spx:` handle and fetches live metadata from SharePoint for the referenced resource.
+- **5 new MCP tools** (183 → 188): `sp_resolve_target` (cross-type ranked search), `sp_resolve_list`, `sp_resolve_file`, `sp_resolve_user_or_group`, `sp_inspect_handle`.
+- **18 new tests** in `src/client/resolver.rs`: handle round-trips (single value, two-value, special characters), similarity scoring (exact, prefix, substring, all-words, partial, no match), `extract_server_relative`, `resolve_lists` (ranking, max truncation), and `inspect_handle` (wiremock list fetch, invalid handle rejection).
+
+### Changed
+
+- `src/client/mod.rs`: added `pub mod resolver`.
+- `src/server.rs`: imported `resolver::parse_handle`; added `ResolveTargetParams`, `ResolveQueryParams`, `InspectHandleParams` parameter structs.
+- Version bumped to 2.2.0.
+
+---
+
 ## [2.1.0] — Parity Review and v2.1 Release
 
 ### Added

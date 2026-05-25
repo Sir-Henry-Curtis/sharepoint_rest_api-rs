@@ -8,6 +8,7 @@ pub mod navigation;
 pub mod pages;
 pub mod profiles;
 pub mod recyclebin;
+pub mod resolver;
 pub mod taxonomy;
 pub mod items;
 pub mod lists;

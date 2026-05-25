@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v2.1.0)
+## Current State (v2.2.0)
 
-183 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, and webs. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 93 passing tests, GitHub Actions CI.
+188 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized), managed metadata (v2.1), user profiles, navigation, recycle bin, features, modern pages, hub sites, site designs, views, content types, webs, and resource resolution. Multi-transport (stdio + HTTP/SSE), 6 auth modes (Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider`, anonymous), Docker/LiteLLM integration, read-only mode, AI-guided responses, 111 passing tests, GitHub Actions CI.
 
-The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, and audit log mode — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
+The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, an OData query validator, concurrency limiter, audit log mode, and resource handles with ranked resolution — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M17 (v0.2.0–v2.1.0). **Next:** M18 — Model-Ready Resolution and Handles, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
+**Completed milestones:** M1–M18 (v0.2.0–v2.2.0). **Next:** M19 — Model-Ready Content and Search Cards, followed by targeted gap-closure milestones for auth, taxonomy, tenant administration, advanced content, and batch/performance work.
 
 ---
 
@@ -443,24 +443,24 @@ Acceptance criteria:
 - Users can choose this crate over the Python client for SharePoint-focused automation without discovering obvious missing basics mid-workflow.
 - The remaining gaps are intentionally deferred, documented, and low-frequency.
 
-### Milestone 18 — Model-Ready Resolution and Handles (v2.2.0)
+### Milestone 18 — Model-Ready Resolution and Handles ✅ (v2.2.0)
 
 **Goal:** Help the model turn ambiguous user language into exact SharePoint targets and carry those targets between tools safely.
 
 | Task | Notes | Status |
 |------|-------|--------|
-| Add canonical resource handles | Return stable handles for web, list, item, file, folder, user, and group resources | planned |
-| Add handle parser/resolver | Accept a handle and return the current resource metadata plus recommended follow-up tools | planned |
-| Add `sp_resolve_target` | Search across files, folders, lists, pages, users, and groups; return ranked candidates with confidence | planned |
-| Add type-specific resolvers | `sp_resolve_file`, `sp_resolve_list`, `sp_resolve_user_or_group` for constrained workflows | planned |
-| Add ambiguity responses | When multiple targets match, return a concise disambiguation set instead of guessing | planned |
-| Add resolver tests | Mock search/list/user responses; verify handles, confidence, and next-action hints | planned |
+| Add canonical resource handles | `spx:<base64url-json>` handles for web, list, list-id, item, file, folder, user, user-id, group, group-id | done |
+| Add handle parser/resolver | `parse_handle` decodes; `inspect_handle` fetches live metadata and returns recommended follow-up tools | done |
+| Add `sp_resolve_target` | Runs lists + files + principals search concurrently; returns all ranked candidates sorted by confidence | done |
+| Add type-specific resolvers | `sp_resolve_file`, `sp_resolve_list`, `sp_resolve_user_or_group` for constrained workflows | done |
+| Add ambiguity responses | Candidates array with confidence scores; `next_tool`/`next_hint` guide the model; LLM instruction to present top options when scores are close | done |
+| Add resolver tests | 18 tests: handle round-trips, similarity bands, URL extraction, `resolve_lists` ranking and truncation, `inspect_handle` wiremock | done |
 
 Acceptance criteria:
 
-- A model can resolve "the Q4 planning doc" or "the Tasks list" into exact SharePoint handles.
-- Follow-up tools can accept handles without requiring the model to reconstruct IDs and URLs manually.
-- Ambiguous matches are surfaced to the user instead of silently selecting the wrong object.
+- A model can resolve "the Q4 planning doc" or "the Tasks list" into exact SharePoint handles. ✅
+- Follow-up tools can accept handles without requiring the model to reconstruct IDs and URLs manually. ✅
+- Ambiguous matches are surfaced to the user instead of silently selecting the wrong object. ✅
 
 ### Milestone 19 — Model-Ready Content and Search Cards (v2.3.0)
 

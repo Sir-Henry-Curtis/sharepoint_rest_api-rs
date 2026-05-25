@@ -11,7 +11,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, search::{normalize_search_rows, SearchQuery}, SharePointClient};
+use crate::client::{changes::ChangeQuery, items::{CamlQuery, ItemQuery}, resolver::parse_handle, search::{normalize_search_rows, SearchQuery}, SharePointClient};
 use crate::config::Config;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -1000,6 +1000,28 @@ pub struct DeleteEventReceiverParams {
     pub list_title: Option<String>,
     #[schemars(description = "Event receiver GUID (from sp_get_web_event_receivers or sp_get_list_event_receivers)")]
     pub receiver_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ResolveTargetParams {
+    #[schemars(description = "Free-text search query, e.g. 'Q4 planning doc' or 'Tasks list'")]
+    pub query: String,
+    #[schemars(description = "Maximum number of candidates to return per resource category (default 5)")]
+    pub max_per_type: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ResolveQueryParams {
+    #[schemars(description = "Free-text search query")]
+    pub query: String,
+    #[schemars(description = "Maximum number of candidates to return (default 5)")]
+    pub max: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectHandleParams {
+    #[schemars(description = "Opaque spx: handle returned by a resolver tool")]
+    pub handle: String,
 }
 
 // ── MCP Tools ─────────────────────────────────────────────────────────────────
@@ -2669,6 +2691,85 @@ impl SharePointServer {
             v,
             "All pages have been fetched. Use the returned items directly — no further pagination calls are needed.",
             "Report the total item count and a concise summary of the data. Highlight any notable patterns (e.g. status distribution, date ranges).",
+        )
+    }
+
+    // ── Resolution and Handles ────────────────────────────────────────────────
+
+    #[tool(description = "Search across lists, files, and users/groups simultaneously and return ranked candidates with opaque spx: handles. Use this when the user mentions a resource ambiguously (e.g. 'the tasks list', 'the Q4 report'). Each candidate includes a handle, confidence score (1.0=exact, 0.7+=strong, below 0.5=weak), recommended next_tool, and next_hint. If a single candidate has confidence ≥ 0.9, proceed with it directly. If multiple candidates are close, present the top options to the user.")]
+    async fn sp_resolve_target(&self, Parameters(p): Parameters<ResolveTargetParams>) -> CallToolResult {
+        let max = p.max_per_type.unwrap_or(5);
+        let (lists, files, principals) = tokio::join!(
+            self.client.resolve_lists(&p.query, max),
+            self.client.resolve_files(&p.query, max),
+            self.client.resolve_users_or_groups(&p.query, max),
+        );
+        let mut all: Vec<serde_json::Value> = Vec::new();
+        if let Ok(cs) = lists { all.extend(cs.iter().map(|c| c.to_json())); }
+        if let Ok(cs) = files { all.extend(cs.iter().map(|c| c.to_json())); }
+        if let Ok(cs) = principals { all.extend(cs.iter().map(|c| c.to_json())); }
+        all.sort_by(|a, b| {
+            let ca = a["confidence"].as_f64().unwrap_or(0.0);
+            let cb = b["confidence"].as_f64().unwrap_or(0.0);
+            cb.partial_cmp(&ca).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        ok_guided(
+            serde_json::Value::Array(all),
+            "Pick the candidate with the highest confidence. If confidence ≥ 0.9, proceed with its handle directly using the next_tool. If two candidates are within 0.1 of each other, present both titles to the user for disambiguation.",
+            "Report the top 3 candidates with their resource_type, title, and confidence. Ask the user to confirm if no candidate scores above 0.7.",
+        )
+    }
+
+    #[tool(description = "Resolve a free-text query to matching SharePoint lists and return ranked candidates with spx: handles. Use when the user refers to a list or library by approximate name (e.g. 'task list', 'documents'). Returns up to max candidates sorted by confidence.")]
+    async fn sp_resolve_list(&self, Parameters(p): Parameters<ResolveQueryParams>) -> CallToolResult {
+        let max = p.max.unwrap_or(5);
+        let candidates = try_sp!(self.client.resolve_lists(&p.query, max).await);
+        let json_candidates: Vec<serde_json::Value> = candidates.iter().map(|c| c.to_json()).collect();
+        ok_guided(
+            serde_json::Value::Array(json_candidates),
+            "Use the handle from the top candidate with sp_inspect_handle to verify, or pass the title directly to sp_get_items.",
+            "Report each candidate's title and confidence. Highlight exact matches (confidence=1.0).",
+        )
+    }
+
+    #[tool(description = "Resolve a free-text query to matching SharePoint files via KQL search and return ranked candidates with spx: handles. Use when the user refers to a document by approximate name or description (e.g. 'the Q4 report', 'budget spreadsheet'). Returns up to max candidates sorted by confidence.")]
+    async fn sp_resolve_file(&self, Parameters(p): Parameters<ResolveQueryParams>) -> CallToolResult {
+        let max = p.max.unwrap_or(5);
+        let candidates = try_sp!(self.client.resolve_files(&p.query, max).await);
+        let json_candidates: Vec<serde_json::Value> = candidates.iter().map(|c| c.to_json()).collect();
+        ok_guided(
+            serde_json::Value::Array(json_candidates),
+            "Use the url field with sp_get_file or sp_download_file_by_url to access the file. Use sp_inspect_handle with the handle to fetch full metadata.",
+            "Report each candidate's title, url, and confidence. For strong matches (≥0.7), offer to open or download the file.",
+        )
+    }
+
+    #[tool(description = "Resolve a free-text query to matching SharePoint users or groups via the People Picker and return ranked candidates with spx: handles. Use when the user mentions a person or group by name (e.g. 'john smith', 'site owners'). Returns up to max candidates sorted by confidence.")]
+    async fn sp_resolve_user_or_group(&self, Parameters(p): Parameters<ResolveQueryParams>) -> CallToolResult {
+        let max = p.max.unwrap_or(5);
+        let candidates = try_sp!(self.client.resolve_users_or_groups(&p.query, max).await);
+        let json_candidates: Vec<serde_json::Value> = candidates.iter().map(|c| c.to_json()).collect();
+        ok_guided(
+            serde_json::Value::Array(json_candidates),
+            "For users, pass the url (login name) to sp_get_user. For groups, pass the title to sp_get_group_members. Use sp_inspect_handle with the handle to fetch full metadata.",
+            "Report each candidate's title, resource_type (user/group), and confidence.",
+        )
+    }
+
+    #[tool(description = "Decode an opaque spx: resource handle and fetch the current metadata for that resource from SharePoint. Returns the resource type, original handle, and live data from the REST API. Use this to verify a handle is still valid or to refresh stale data. Supported handle types: list, list-id, file, folder, user, user-id, group, group-id, item, web.")]
+    async fn sp_inspect_handle(&self, Parameters(p): Parameters<InspectHandleParams>) -> CallToolResult {
+        // Surface a friendly error if the handle is obviously wrong before hitting the network
+        if parse_handle(&p.handle).is_none() {
+            return sp_err(format!(
+                "Invalid handle '{}'. Expected format: spx:<base64>. Obtain handles from sp_resolve_* tools.",
+                p.handle
+            ));
+        }
+        let v = try_sp!(self.client.inspect_handle(&p.handle).await);
+        ok_guided(
+            v,
+            "The data field contains the live SharePoint resource. Use the resource_type to determine which follow-up tools apply.",
+            "Report the resource_type and key identifying fields (Title, Id, ServerRelativeUrl as appropriate). Note if the resource was not found.",
         )
     }
 
