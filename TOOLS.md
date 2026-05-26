@@ -40,7 +40,7 @@ Tool names are **stable across v2.x and v3.x**. All v2.x names are present in v3
 | `sp_add_list_field` | W | SP 2013+ | Add a new field (column) to a list. Provide the full SP.Field JSON definition including __metadat... |
 | `sp_update_list_field` | W | SP 2013+ | Update properties of an existing list field, such as display name, description, or required status. |
 | `sp_delete_list_field` | W | SP 2013+ | Delete a field (column) from a list by its display or internal name. |
-| `sp_create_field_from_xml` | W | SP 2013+ | Create a list field from a raw CAML <Field> schema XML string. Use for advanced field types like ... |
+| `sp_create_field_from_xml` | W | SP 2013+ | Create a list field from a raw CAML `<Field>` schema XML string. Use for advanced field types like ... |
 | `sp_get_content_types` | R | SP 2013+ | Get all content types available in the current web. |
 | `sp_get_content_type` | R | SP 2013+ | Get a specific content type by its ID string, e.g. '0x0101' for Document. |
 | `sp_create_content_type` | W | SP 2013+ | Create a new content type. Provide the full SP.ContentType JSON definition. |
@@ -98,7 +98,7 @@ Tool names are **stable across v2.x and v3.x**. All v2.x names are present in v3
 | `sp_break_item_inheritance` | W | SP 2013+ | Break role inheritance on a list item so it can have unique permissions independent from the pare... |
 | `sp_reset_item_inheritance` | W | SP 2013+ | Reset a list item's permissions to inherit from the parent list (removes unique permissions). |
 | `sp_get_item_effective_permissions` | R | SP 2013+ | Get the effective base permissions of the current user on a specific list item. |
-| `sp_get_items_by_caml` | R | SP 2013+ | Query list items using a CAML <View> XML expression. Supports recursive folder traversal (Scope='... |
+| `sp_get_items_by_caml` | R | SP 2013+ | Query list items using a CAML `<View>` XML expression. Supports recursive folder traversal (Scope='... |
 | `sp_render_list_data` | R | SP 2013+ | Query a list using RenderListDataAsStream, which supports paging tokens, grouped views, and moder... |
 | `sp_recycle_list_item` | W | SP 2013+ | Move a list item to the recycle bin instead of permanent deletion. Returns the recycle bin item G... |
 
@@ -162,7 +162,7 @@ Tool names are **stable across v2.x and v3.x**. All v2.x names are present in v3
 | `sp_get_current_user` | R | SP 2013+ | Get information about the currently authenticated user, including login name, email, and display ... |
 | `sp_get_site_users` | R | SP 2013+ | Get all users who have been given access to the site collection. |
 | `sp_get_user_by_id` | R | SP 2013+ | Get user details by their integer ID. |
-| `sp_get_user_by_login` | R | SP 2013+ | Get user details by their login name, e.g. 'DOMAIN\\\\username' or 'i:0#.w|domain\\\\user'. |
+| `sp_get_user_by_login` | R | SP 2013+ | Get user details by their login name, e.g. `DOMAIN\username` or `i:0#.w\|domain\user`. |
 | `sp_ensure_user` | W | SP 2013+ | Ensure a user exists in the site user collection by login name. Returns the user object, adding t... |
 | `sp_get_my_profile` | R | SP 2013+ | Get all user profile properties for the currently authenticated user via the SharePoint People Ma... |
 | `sp_get_user_profile` | R | SP 2013+ | Get all user profile properties for a specific user by their account name (claims login, e.g. 'i:... |
@@ -447,9 +447,9 @@ Add `max_concurrent: 0, audit_log: false` to any direct struct literals.
 ### Non-breaking additions (v2.x → v3.x)
 
 - All v2.x tool names are present in v3.x — no renames or removals.
-- 91 new tools added across v2.2–v3.1 (183 → 274).
-- New client modules: `batch`, `admin`, `pages` (expanded), `analytics`, `customactions`, `workflows`.
-- `Config` struct: no breaking changes from v2.x to v3.x.
+- 92 new tools added across v2.2–v3.2 (183 → 275).
+- New client modules: `batch`, `admin`, `pages` (expanded), `analytics`, `customactions`, `workflows`, `flows`.
+- `Config` struct: two new fields in v3.2 — add `max_connections: 0, keep_alive_secs: 90` to any direct struct literals.
 
 ---
 

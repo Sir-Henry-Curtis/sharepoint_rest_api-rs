@@ -1,6 +1,6 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v3.2.0)
+## Current State (v3.3.0)
 
 275 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), site governance reporting, classic workflow discovery and control (templates, associations, instances, start/terminate), user custom actions (web- and site-scoped), site analytics, audit log configuration, in-place records management, and Power Automate HTTP trigger integration. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, connection pool tuning, 180 passing tests, GitHub Actions CI.
 
@@ -8,7 +8,7 @@ The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library e
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M29 (v0.2.0–v3.2.0).
+**Completed milestones:** M1–M30 (v0.2.0–v3.3.0).
 
 ---
 
@@ -18,7 +18,7 @@ Set `SHAREPOINT_READ_ONLY=true` (or `=1`) to block all create, update, and delet
 
 To disable: unset `SHAREPOINT_READ_ONLY` or set it to `false`.
 
-Guarded operations (93 tools): create/update/delete/recycle/share/admin operations across webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, and raw POST.
+Guarded operations (140 tools as of v3.2.0): create/update/delete/recycle/share/admin operations across webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, custom actions, workflows, audit settings, records management, tenant admin operations, batch write ops, Power Automate flow triggers, and raw POST.
 
 ---
 
@@ -654,7 +654,7 @@ Acceptance criteria:
 
 - `sp_execute_batch` with any write op is blocked in read-only mode.
 - Batch write ops use ChangeSet envelopes per Microsoft's documented format.
-- All public docs report v3.0.0 / 274 tools.
+- All public docs report consistent tool counts and version numbers.
 - No doc section still calls a completed feature "deferred" or "a gap".
 - M25 roadmap and changelog describe only what is actually implemented.
 
@@ -699,6 +699,35 @@ Acceptance criteria:
 - No SharePoint authentication headers are added to the flow trigger request. ✅
 - Blocked in read-only mode; 4xx/5xx responses surface as `SpError::Http`. ✅
 - 202 Accepted (no body) and 200 with JSON body are both handled correctly. ✅
+
+### Milestone 30 — Documentation Alignment (v3.3.0)
+
+**Goal:** Make every public doc file consistent with the current v3.2.0 codebase. No implementation changes — only documentation truth.
+
+| Task | File | Status |
+|------|------|--------|
+| Fix tool count to 275 in README tool index section | `README.md` | ✅ done |
+| Add `AuthMode::Certificate` as first-class auth row with env vars | `README.md` | ✅ done |
+| Update read-only guard count to 140 | `README.md` | ✅ done |
+| Add Power Automate row to Python parity table | `README.md` | ✅ done |
+| Update library version snippets to `3.2` | `README.md` | ✅ done |
+| Add `max_connections` / `keep_alive_secs` to Config struct example | `README.md` | ✅ done |
+| Update header to v3.2.0 / 275 tools | `PARITY.md` | ✅ done |
+| Update certificate auth row to first-class `AuthMode::Certificate` | `PARITY.md` | ✅ done |
+| Move Power Automate out of "Out of Scope" to its own classification | `PARITY.md` | ✅ done |
+| Soften Modern Pages, Taxonomy Field, App Catalog, CDN, External User labels | `PARITY.md` | ✅ done |
+| Update read-only guard count in legacy milestone text | `ROADMAP.md` | ✅ done |
+| Fix M27 acceptance criteria to reference actual v3.2.0/275 | `ROADMAP.md` | ✅ done |
+| Fix migration count and Config literal note | `TOOLS.md` | ✅ done |
+
+Acceptance criteria:
+
+- Every doc file reports v3.2.0 and 275 tools where a count is stated.
+- `AuthMode::Certificate` is described as first-class in README and PARITY.
+- Power Automate is documented as a cloud convenience integration, not "out of scope".
+- Guard count is 140 everywhere it is stated as a specific number.
+- Library version snippets in README reference `3.2`.
+- TOOLS.md migration guide covers all Config fields through v3.2.
 
 ---
 
@@ -753,6 +782,7 @@ These are genuine improvements, but they should not displace the parity mileston
 | 27 — v3 Release Correctness | v3.1.0 | ✅ |
 | 28 — Connection Pool Tuning | v3.2.0 | ✅ |
 | 29 — Power Automate HTTP Trigger | v3.2.0 | ✅ |
+| 30 — Documentation Alignment | v3.3.0 | ✅ |
 
 **Historical estimate through v1.0:** ~4–5 weeks of focused work.
 

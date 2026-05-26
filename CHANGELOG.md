@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 
 ---
 
+## [3.3.0] — Documentation Alignment
+
+### Changed
+
+- `README.md`: corrected tool count to 275 in tool index section; updated `AuthMode::Certificate` as first-class auth row with its three env vars (`SHAREPOINT_CERTIFICATE_PEM`/`SHAREPOINT_CERTIFICATE_PATH`, `SHAREPOINT_CERTIFICATE_THUMBPRINT`); updated read-only guard count to 140; added Power Automate row to Python parity table; updated library version snippets to `3.2`; added `max_connections`/`keep_alive_secs` fields to the Config struct example.
+- `PARITY.md`: updated header to v3.2.0 / 275 tools; updated certificate auth row to reflect first-class `AuthMode::Certificate`; moved Power Automate from "Intentionally Out of Scope" to its own section classified as a cloud convenience integration; softened `Site Pages CRUD`, `App catalog`, `CDN`, `External user management`, and `Taxonomy field helpers` from "Full" to "Basic" with accurate notes on what is and is not covered.
+- `ROADMAP.md`: updated read-only guard count from 93 to 140 in the legacy milestone section; removed brittle version number from M27 acceptance criteria; added M30 milestone.
+- `TOOLS.md`: updated migration guide tool count to 183 → 275 and version range to v2.2–v3.2; added `max_connections` and `keep_alive_secs` to the Config literal migration note; fixed `<Field>` and `<View>` inline HTML warnings; fixed pipe-in-table-cell issue in `sp_get_user_by_login` row; added trailing newline.
+- Version bumped to 3.3.0.
+
+---
+
 ## [3.2.0] — Connection Pool Tuning and Power Automate Integration
 
 ### Added

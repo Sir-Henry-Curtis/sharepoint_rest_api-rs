@@ -92,7 +92,7 @@ Set exactly one of the following auth methods. If none are set the server operat
 | Bearer token | `SHAREPOINT_TOKEN` |
 | Cookie | `SHAREPOINT_COOKIE` (full cookie header value, e.g. `FedAuth=abc123`) |
 | Azure AD (client credentials) | `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_CLIENT_SECRET` |
-| Certificate (library only) | `AuthMode::Custom` with a certificate-backed `TokenProvider` |
+| Certificate (Azure AD) | `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_CERTIFICATE_PEM` (or `SHAREPOINT_CERTIFICATE_PATH`), `SHAREPOINT_CERTIFICATE_THUMBPRINT` |
 | Anonymous | _(none)_ |
 
 Priority order when multiple are set: Bearer → Cookie → Basic → Azure AD.
@@ -144,7 +144,7 @@ To re-enable writes: `unset SHAREPOINT_READ_ONLY` or `export SHAREPOINT_READ_ONL
 
 The server's own capability description updates dynamically when read-only mode is active, so the model is informed at connection time.
 
-Blocked operations (138 tools): all create/update/delete/recycle/share/admin operations on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, custom actions, workflows, audit settings, records management, tenant admin operations, batch write ops, and `sp_raw_post`.
+Blocked operations (140 tools): all create/update/delete/recycle/share/admin operations on webs, lists, fields, items, attachments, files, folders, groups, users, permissions, content types, views, taxonomy terms, navigation, alerts, event receivers, hub sites, features, pages, recycle bin, webhooks, custom actions, workflows, audit settings, records management, tenant admin operations, batch write ops, Power Automate flow triggers, and `sp_raw_post`.
 
 ---
 
@@ -173,7 +173,7 @@ export RUST_LOG=sharepoint_mcp=info
 
 ### Read-only mode for agent safety
 
-For agents that should only read and search SharePoint without any risk of modification, set `SHAREPOINT_READ_ONLY=true`. All 138 write tools are blocked at the MCP layer — no HTTP write call is ever made, including write operations inside `sp_execute_batch`. The server updates its own capability description to inform the connecting model that it is operating in read-only mode.
+For agents that should only read and search SharePoint without any risk of modification, set `SHAREPOINT_READ_ONLY=true`. All 140 write tools are blocked at the MCP layer — no HTTP write call is ever made, including write operations inside `sp_execute_batch`. The server updates its own capability description to inform the connecting model that it is operating in read-only mode.
 
 ### Migration from v2.x to v3.x
 
@@ -191,7 +191,7 @@ See [TOOLS.md — Migration Guide](TOOLS.md#migration-guide-v1x--v2x) for the fu
 
 ## Tool index
 
-The MCP server exposes 274 `sp_*` tools. See [TOOLS.md](TOOLS.md) for the complete index including SharePoint version compatibility and read-only status per tool. Tool names are stable across the v2.x–v3.x series.
+The MCP server exposes 275 `sp_*` tools. See [TOOLS.md](TOOLS.md) for the complete index including SharePoint version compatibility and read-only status per tool. Tool names are stable across the v2.x–v3.x series.
 
 The surface is intentionally grouped around SharePoint workflows rather than every raw REST type.
 
@@ -262,7 +262,8 @@ The reference comparison target is `Office365-REST-Python-Client 2.6.2`, limited
 | SharePoint Online administration | Strong: hub sites, site designs, modern pages, tenant admin (site creation/deletion/restore, app catalog, CDN, external users, tenant settings, storage/governance reports). |
 | Managed metadata/taxonomy | Strong: full v2.1 term store CRUD — groups, sets, terms, create/delete/update terms, child terms, term search, taxonomy field creation. |
 | Auth parity | Good: Basic, Bearer, Cookie, Azure AD client credentials, custom `TokenProvider` (certificate, device-code, interactive — implement the trait), and anonymous are supported. Native NTLM and interactive browser remain deferred. |
-| Classic workflows | Good: workflow templates, list associations, per-item and web instances, start workflow, terminate instance (SP 2013+). Power Automate flows are out of scope. |
+| Classic workflows | Good: workflow templates, list associations, per-item and web instances, start workflow, terminate instance (SP 2013+). |
+| Power Automate | `sp_trigger_flow` — trigger a flow via its HTTP request trigger URL. Cloud-only; self-authenticating SAS token URL; no SharePoint on-prem equivalent. |
 | Custom actions | Good: web- and site-scoped custom action CRUD (ScriptLink, ribbon, ECB, SPFx app customizers). |
 | Analytics and compliance | Good: site usage stats, audit log configuration, in-place records management. |
 | Full Python SDK breadth | Partial: Secure Store, marketplace, app principal management, and Content Center/Syntex are intentionally out of scope. |
@@ -277,7 +278,7 @@ The crate exposes a `sharepoint_mcp` library that can be used in your own Rust a
 
 ```toml
 # Full library + MCP server (default)
-sharepoint-mcp = { version = "3.1", git = "..." }
+sharepoint-mcp = { version = "3.2", git = "..." }
 
 # Library only — no MCP overhead
 sharepoint-mcp = { version = "3.1", git = "...", default-features = false }
@@ -302,6 +303,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_retries: 3,
         max_concurrent: 0,
         audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
     };
 
     let client = SharePointClient::new(config)?;

@@ -1,7 +1,7 @@
 # SharePoint Parity Matrix
 
 **Reference:** `Office365-REST-Python-Client 2.6.x` (SharePoint functionality only)
-**This crate:** `sharepoint-mcp v3.1.0` — 274 MCP tools, dual library + binary
+**This crate:** `sharepoint-mcp v3.2.0` — 275 MCP tools, dual library + binary
 
 Coverage levels:
 - **Full** — first-class typed client methods, MCP tools, tests, and docs
@@ -73,7 +73,7 @@ Coverage levels:
 | **Term CRUD** | Full | **Full** | Create, update, delete terms; child terms; term relations |
 | **Term set CRUD** | Full | **Full** | Create, update, delete term sets |
 | **Term group CRUD** | Full | **Full** | Create, delete term groups |
-| **Taxonomy field helpers** | Full | **Full** | Create managed metadata site columns via REST |
+| **Taxonomy field helpers** | Full | **Basic** | Create managed metadata site columns via REST; hidden note-field wiring is best-effort and may require fallback XML on some SP versions |
 | **Term search** | Basic | **Full** | `sp_search_terms` with text query |
 
 ---
@@ -82,7 +82,7 @@ Coverage levels:
 
 | Domain | Python Client Coverage | This Crate | Notes |
 |--------|----------------------|------------|-------|
-| **Site Pages CRUD** | Full | **Full** | List, create, get, update, copy, delete modern pages; canvas content read/write; web part list |
+| **Site Pages CRUD** | Full | **Basic** | List, create, get, update, copy, delete modern pages; canvas content read/write; web part descriptor list. First-class add/update/remove web part operations and page template/scheduling workflows are not yet implemented. |
 | **Page likes** | Basic | **Full** | `sp_get_page_liked_by`, `sp_like_page`, `sp_unlike_page` |
 | **Page comments** | Basic | **Full** | List, add, delete page comments |
 | **News promotion** | Basic | **Full** | Promote/demote pages as news posts |
@@ -110,10 +110,10 @@ Coverage levels:
 | **Modern site creation** | Full | **Full** | Team, communication, and group-connected sites via `SPSiteManager/Create` |
 | **Deleted site restore** | Basic | **Full** | List, restore, permanently delete from admin recycle bin |
 | **Tenant settings** | Full | **Full** | Get tenant properties, sharing settings |
-| **App catalog** | Basic | **Full** | List, get, deploy, retract tenant apps |
+| **App catalog** | Basic | **Basic** | List, get, deploy, retract tenant apps; package upload/remove and invitation workflows not covered |
 | **Themes** | Basic | **Full** | Get theme options, apply theme to site |
-| **CDN** | Basic | **Full** | Get and add CDN origins (SP Online only) |
-| **External user management** | Basic | **Full** | List (paginated, filterable), remove external users |
+| **CDN** | Basic | **Basic** | Get and add CDN origins (SP Online only); broader CDN management deferred |
+| **External user management** | Basic | **Basic** | List (paginated, filterable), remove external users; invitation workflows not covered |
 | **Storage and governance** | Basic | **Full** | Site storage metrics, governance report |
 
 ---
@@ -127,7 +127,18 @@ Coverage levels:
 | **Workflow instances** | Basic | **Full** | Per-item and web-wide instance listing |
 | **Workflow control** | Basic | **Full** | Start workflow on list item, terminate running instance |
 
-Power Automate (cloud flows) are out of scope.
+See the Power Automate section below for the HTTP trigger integration.
+
+---
+
+## Power Automate (Cloud)
+
+| Domain | Python Client Coverage | This Crate | Notes |
+|--------|----------------------|------------|-------|
+| **HTTP trigger** | ❌ | **Basic** | `sp_trigger_flow` — POST JSON to a Power Automate HTTP trigger URL; self-authenticating SAS token; no SharePoint auth headers added; cloud-only |
+| **Flow management** | ❌ | **Out of scope** | Creating, listing, or managing flows via the Power Automate REST API is not a SharePoint REST concern |
+
+This is a cloud convenience integration. It is outside Microsoft SharePoint REST parity and outside Python SharePoint client parity — classified separately from the SharePoint domain table above.
 
 ---
 
@@ -159,7 +170,7 @@ Power Automate (cloud flows) are out of scope.
 | Cookie (FedAuth) | ✅ | ✅ | Full `Cookie` header value |
 | Azure AD client credentials | ✅ | ✅ | Token cached until 60 s before expiry |
 | Custom token provider | ✅ | ✅ | `TokenProvider` trait with `get_token()` |
-| Certificate auth | ✅ | ✅ | Via `AuthMode::Custom` with a certificate-backed `TokenProvider`; `src/device_code.rs` shows the pattern |
+| Certificate auth | ✅ | ✅ | First-class `AuthMode::Certificate` (RS256 JWT assertion, `cert-auth` feature); configure via `SHAREPOINT_CERTIFICATE_PEM`/`SHAREPOINT_CERTIFICATE_PATH` + `SHAREPOINT_CERTIFICATE_THUMBPRINT` |
 | Device code | ✅ | ✅ | `begin_device_code_flow` / `poll_device_code_token` helpers in `src/device_code.rs` |
 | Interactive browser | ✅ | **Deferred** | MCP server is non-interactive; library can wrap via `TokenProvider` |
 | NTLM (native) | ✅ | **Deferred** | Requires SSPI/GSSAPI bindings — research spike planned |
@@ -211,7 +222,6 @@ The following Python client domains have no planned SharePoint REST equivalent i
 - SharePoint Add-in packaging and cross-domain libraries
 - Browser UI automation as a substitute for REST endpoints
 - Storing secrets outside user-provided configuration
-- Power Automate (cloud flow) trigger wrappers
 - SharePoint Syntex / Content Center (no stable on-prem REST surface)
 - Marketplace and app principal management (Graph-preferred; no typed wrappers planned)
 - Secure Store Service (no stable public REST surface)
