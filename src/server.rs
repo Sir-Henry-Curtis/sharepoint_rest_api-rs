@@ -1049,6 +1049,14 @@ pub struct RecordManagementParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TriggerFlowParams {
+    #[schemars(description = "Full HTTPS webhook URL from the Power Automate flow's 'When an HTTP request is received' trigger. Contains an embedded SAS token.")]
+    pub trigger_url: String,
+    #[schemars(description = "Optional JSON payload to send as the request body. Omit or set to null for flows that accept an empty body.")]
+    pub payload: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuerySuggestionsParams {
     #[schemars(description = "Partial query string to get completions for")]
     pub query: String,
@@ -4034,6 +4042,15 @@ impl SharePointServer {
     async fn sp_get_item_record_status(&self, Parameters(p): Parameters<RecordManagementParams>) -> CallToolResult {
         let v = try_sp!(self.client.get_item_record_status(&p.list_title, p.item_id).await);
         ok(v)
+    }
+
+    // ── Power Automate — M29 ─────────────────────────────────────────────────
+
+    #[tool(description = "Trigger a Power Automate flow via its HTTP request trigger URL. The trigger_url is the full webhook URL from the flow's 'When an HTTP request is received' trigger card. No SharePoint authentication headers are sent — the URL is self-authenticating. payload is an optional JSON object. Returns {status, body} where status 202 means the flow was queued successfully. Blocked in read-only mode.")]
+    async fn sp_trigger_flow(&self, Parameters(p): Parameters<TriggerFlowParams>) -> CallToolResult {
+        guard_write!(self);
+        let (status, body) = try_sp!(self.client.trigger_flow(&p.trigger_url, p.payload).await);
+        ok(json!({ "status": status, "body": body }))
     }
 
     // ── Utility ───────────────────────────────────────────────────────────────

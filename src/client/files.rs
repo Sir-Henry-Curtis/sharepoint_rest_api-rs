@@ -571,6 +571,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         }
     }
 
@@ -730,6 +732,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let url = client.wopi_frame_url("/sites/test/docs/report.docx", "view");

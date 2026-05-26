@@ -1,6 +1,6 @@
-# Tool Index — sharepoint-mcp v3.1.0
+# Tool Index — sharepoint-mcp v3.2.0
 
-274 MCP tools organized by domain. Column key:
+275 MCP tools organized by domain. Column key:
 - **R/W**: `R` = read-only (safe in read-only mode), `W` = write (blocked by `SHAREPOINT_READ_ONLY=true`)
 - **SP Version**: minimum SharePoint version required
 
@@ -412,6 +412,14 @@ Tool names are **stable across v2.x and v3.x**. All v2.x names are present in v3
 
 ---
 
+## Power Automate (1 tool)
+
+| Tool | R/W | SP Version | Description |
+|------|-----|-----------|-------------|
+| `sp_trigger_flow` | W | Cloud only | Trigger a Power Automate flow via its HTTP request trigger URL. The trigger_url must be the full webhook URL from the flow's "When an HTTP request is received" trigger card — it contains an embedded SAS token and is self-authenticating. No SharePoint auth headers are added. Returns the HTTP status code and response body (202 Accepted is normal; body is null). |
+
+---
+
 ## Raw Access & Utility (3 tools)
 
 | Tool | R/W | SP Version | Description |
@@ -422,7 +430,7 @@ Tool names are **stable across v2.x and v3.x**. All v2.x names are present in v3
 
 ---
 
-*Total: 274 tools.*
+*Total: 275 tools.*
 
 ---
 
@@ -464,4 +472,6 @@ Add `max_concurrent: 0, audit_log: false` to any direct struct literals.
 | `SHAREPOINT_READ_ONLY` | `false` | Block all write operations at the MCP layer |
 | `SHAREPOINT_MAX_RETRIES` | `3` | Max retry attempts on 429/502/503/504 and network errors |
 | `SHAREPOINT_MAX_CONCURRENT` | `0` (unlimited) | Max simultaneous in-flight HTTP requests |
+| `SHAREPOINT_MAX_CONNECTIONS` | `0` (reqwest default) | Max idle connections per host in the connection pool |
+| `SHAREPOINT_KEEP_ALIVE_SECS` | `90` | TCP keep-alive interval in seconds; set to `0` to disable |
 | `SHAREPOINT_AUDIT_LOG` | `false` | Log all write operations at INFO level via `tracing` |

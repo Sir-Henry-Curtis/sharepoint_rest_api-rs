@@ -145,6 +145,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         })
         .unwrap()
     }

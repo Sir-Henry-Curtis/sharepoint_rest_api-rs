@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 
 ---
 
+## [3.2.0] — Connection Pool Tuning and Power Automate Integration
+
+### Added
+
+- **Connection pool tuning (M28)** — two new `Config` fields and environment variables:
+  - `max_connections` / `SHAREPOINT_MAX_CONNECTIONS` — cap on idle connections per host (`pool_max_idle_per_host`). Default `0` (reqwest default, typically unlimited).
+  - `keep_alive_secs` / `SHAREPOINT_KEEP_ALIVE_SECS` — TCP keep-alive interval in seconds. Default `90`. Set to `0` to disable keep-alive.
+- **`src/client/flows.rs`** — new module with `SharePointClient::trigger_flow`:
+  - Accepts the full Power Automate HTTP trigger webhook URL and an optional JSON payload.
+  - Does NOT add SharePoint auth headers — trigger URLs are self-authenticating via embedded SAS token.
+  - Returns `(status, body)` on 2xx; `SpError::Http` on any other status.
+- **`sp_trigger_flow` MCP tool (275th tool)** — trigger a Power Automate flow via its HTTP request trigger URL. Blocked in read-only mode.
+- **5 new tests** — 2 config pool tests (`from_env_pool_defaults`, `from_env_pool_tuning`) and 3 `flows.rs` tests (`trigger_flow_posts_and_returns_202`, `trigger_flow_returns_json_body_on_200`, `trigger_flow_returns_err_on_403`). Total: 180 passing tests.
+
+### Changed
+
+- `src/client/mod.rs`: applies `pool_max_idle_per_host` when `max_connections > 0`; applies `tcp_keepalive` based on `keep_alive_secs`.
+- Version bumped to 3.2.0.
+
+---
+
 ## [3.1.0] — v3 Release Correctness
 
 ### Fixed

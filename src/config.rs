@@ -157,6 +157,8 @@ impl std::fmt::Debug for AuthMode {
 /// | `SHAREPOINT_MAX_RETRIES` | `max_retries` | `3` |
 /// | `SHAREPOINT_MAX_CONCURRENT` | `max_concurrent` | `0` (unlimited) |
 /// | `SHAREPOINT_AUDIT_LOG` | `audit_log` | `false` |
+/// | `SHAREPOINT_MAX_CONNECTIONS` | `max_connections` | `0` (reqwest default) |
+/// | `SHAREPOINT_KEEP_ALIVE_SECS` | `keep_alive_secs` | `90` |
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Base URL of the SharePoint site, e.g. `http://sp.company.com/sites/mysite`.
@@ -184,6 +186,15 @@ pub struct Config {
     /// with the HTTP method, path, and a truncated representation of the auth principal.
     /// Useful for compliance auditing in production environments.
     pub audit_log: bool,
+    /// Maximum number of idle connections kept alive per host in the connection pool.
+    /// Maps to `reqwest::ClientBuilder::pool_max_idle_per_host`. Set to `0` (the default)
+    /// to use reqwest's default behaviour (unlimited idle connections per host).
+    /// Reducing this (e.g. to `4`) lowers the file-descriptor footprint on idle clients.
+    pub max_connections: usize,
+    /// TCP keep-alive interval in seconds. Set to `0` to disable TCP keep-alive entirely.
+    /// Default is `90` seconds — appropriate for most on-premises and Online deployments.
+    /// Increase this if you see idle connections being silently dropped by network equipment.
+    pub keep_alive_secs: u64,
 }
 
 impl Config {
@@ -264,6 +275,16 @@ impl Config {
             .map(|v| v == "1" || v.to_lowercase() == "true")
             .unwrap_or(false);
 
+        let max_connections = std::env::var("SHAREPOINT_MAX_CONNECTIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+
+        let keep_alive_secs = std::env::var("SHAREPOINT_KEEP_ALIVE_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(90);
+
         Ok(Self {
             site_url,
             auth,
@@ -273,6 +294,8 @@ impl Config {
             max_retries,
             max_concurrent,
             audit_log,
+            max_connections,
+            keep_alive_secs,
         })
     }
 
@@ -406,6 +429,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+            max_connections: 0,
+            keep_alive_secs: 90,
         };
         assert_eq!(cfg.api_url(), "http://sp.example.com/sites/test/_api");
     }
@@ -509,6 +534,28 @@ mod tests {
             std::env::set_var("SHAREPOINT_CERTIFICATE_THUMBPRINT", "AABBCC==");
             let cfg = Config::from_env().unwrap();
             assert!(matches!(cfg.auth, AuthMode::Certificate { .. }));
+        });
+    }
+
+    #[test]
+    fn from_env_pool_defaults() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            let cfg = Config::from_env().unwrap();
+            assert_eq!(cfg.max_connections, 0);
+            assert_eq!(cfg.keep_alive_secs, 90);
+        });
+    }
+
+    #[test]
+    fn from_env_pool_tuning() {
+        with_env(|| {
+            std::env::set_var("SHAREPOINT_URL", "http://sp.example.com");
+            std::env::set_var("SHAREPOINT_MAX_CONNECTIONS", "8");
+            std::env::set_var("SHAREPOINT_KEEP_ALIVE_SECS", "30");
+            let cfg = Config::from_env().unwrap();
+            assert_eq!(cfg.max_connections, 8);
+            assert_eq!(cfg.keep_alive_secs, 30);
         });
     }
 

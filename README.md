@@ -1,6 +1,6 @@
 # sharepoint-mcp
 
-A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 274 tools to any AI assistant.
+A SharePoint On-Premises and SharePoint Online REST API client for Rust — usable as a **library** in your own application or as a **Model Context Protocol (MCP) server** that exposes 275 tools to any AI assistant.
 
 ---
 
@@ -123,6 +123,8 @@ Priority order when multiple are set: Bearer → Cookie → Basic → Azure AD.
 | `SHAREPOINT_MAX_RETRIES` | no | `3` | Retry attempts on 429/502/503/504 and network errors. Set to `0` to disable. |
 | `SHAREPOINT_MAX_CONCURRENT` | no | `0` (unlimited) | Maximum simultaneous in-flight HTTP requests. Set to e.g. `4` to protect on-premises farms under bulk workloads. |
 | `SHAREPOINT_AUDIT_LOG` | no | `false` | Set to `true` or `1` to log every write operation at INFO level with method, URL, and auth principal. |
+| `SHAREPOINT_MAX_CONNECTIONS` | no | `0` (reqwest default) | Maximum idle connections per host in the connection pool. Set to e.g. `10` to cap pool size on constrained hosts. |
+| `SHAREPOINT_KEEP_ALIVE_SECS` | no | `90` | TCP keep-alive interval in seconds. Set to `0` to disable keep-alive entirely. |
 | `MCP_TRANSPORT` | no | `stdio` | Transport mode: `stdio` or `http`. |
 | `MCP_HOST` | no | `0.0.0.0` | Bind host for HTTP transport. |
 | `MCP_PORT` | no | `8080` | Bind port for HTTP transport. |
@@ -175,7 +177,7 @@ For agents that should only read and search SharePoint without any risk of modif
 
 ### Migration from v2.x to v3.x
 
-Tool names are unchanged — all `sp_*` tool names from v2.x are present in v3.x. New tools have been added across v2.2–v3.1. See [TOOLS.md](TOOLS.md) for the current 274-tool index.
+Tool names are unchanged — all `sp_*` tool names from v2.x are present in v3.x. New tools have been added across v2.2–v3.2. See [TOOLS.md](TOOLS.md) for the current 275-tool index.
 
 ### Migration from v1.x to v2.x
 

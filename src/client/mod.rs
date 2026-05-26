@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod analytics;
 pub mod batch;
 pub mod customactions;
+pub mod flows;
 pub mod workflows;
 pub mod cards;
 pub mod changes;
@@ -125,10 +126,19 @@ impl SharePointClient {
     /// Constructs the underlying `reqwest::Client` with the configured TLS and timeout settings.
     /// Returns an error if the HTTP client cannot be initialised (e.g. invalid TLS configuration).
     pub fn new(config: Config) -> SpResult<Self> {
-        let builder = Client::builder()
+        let mut builder = Client::builder()
             .timeout(Duration::from_secs(config.timeout_secs))
             .cookie_store(true)
             .danger_accept_invalid_certs(config.tls_accept_invalid);
+
+        if config.max_connections > 0 {
+            builder = builder.pool_max_idle_per_host(config.max_connections);
+        }
+        if config.keep_alive_secs > 0 {
+            builder = builder.tcp_keepalive(Duration::from_secs(config.keep_alive_secs));
+        } else {
+            builder = builder.tcp_keepalive(None);
+        }
 
         if let AuthMode::Basic { ref username, ref password } = config.auth {
             // reqwest doesn't set default basic auth at client level; we do it per-request
@@ -853,6 +863,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         }
     }
 

@@ -1,14 +1,14 @@
 # Roadmap — sharepoint-mcp
 
-## Current State (v3.0.0)
+## Current State (v3.2.0)
 
-274 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), site governance reporting, classic workflow discovery and control (templates, associations, instances, start/terminate), user custom actions (web- and site-scoped), site analytics, audit log configuration, and in-place records management. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, 175 passing tests, GitHub Actions CI.
+275 MCP tools covering the SharePoint On-Premises and SharePoint Online REST API surface that is most useful for automation: lists, items, files, folders, users, groups, permissions, sharing, change tracking, alerts, event receivers, search (GET+POST, normalized, card-shaped), deep managed metadata (full v2.1 term store CRUD, search, hierarchy, taxonomy field creation), user profiles, navigation, recycle bin, features, modern pages (canvas/web-parts/comments/lifecycle), wiki pages, classic web part pages, document sets, content approval reports, hub sites, site designs, views, content types, webs, resource resolution, plain-text extraction, safe workflow planning, tenant admin (site creation/deletion/restore, tenant settings, app catalog, CDN, external users, themes, storage), site governance reporting, classic workflow discovery and control (templates, associations, instances, start/terminate), user custom actions (web- and site-scoped), site analytics, audit log configuration, in-place records management, and Power Automate HTTP trigger integration. Multi-transport (stdio + HTTP/SSE), 7 auth modes, Docker/LiteLLM integration, read-only mode, AI-guided responses, connection pool tuning, 180 passing tests, GitHub Actions CI.
 
 The crate is a **dual-purpose library + binary**. The `sharepoint_mcp` library exposes the full HTTP client — including typed model structs, a fluent `ListQueryBuilder`, auto-paging `get_all_items`, parallel `parallel_get`, ETag-safe writes, MERGE/DELETE overrides, ResourcePath APIs, `$value` binary update, structured OData error parsing, AADSTS diagnostic hints, an OData query validator, concurrency limiter, audit log mode, resource handles with ranked resolution, model-ready content cards with incremental text chunking, schema-aware workflow planning tools, a full managed metadata / term store API, advanced page/wiki/document-set operations, tenant admin helpers with automatic admin-URL routing for SPO, classic workflow management, user custom action CRUD, site analytics/audit, and in-place records compliance — with no MCP overhead when the `mcp` feature is disabled (`default-features = false`).
 
 **See also:** [PARITY.md](PARITY.md) (Python client comparison), [TOOLS.md](TOOLS.md) (complete tool index).
 
-**Completed milestones:** M1–M26 (v0.2.0–v3.0.0).
+**Completed milestones:** M1–M29 (v0.2.0–v3.2.0).
 
 ---
 
@@ -658,6 +658,48 @@ Acceptance criteria:
 - No doc section still calls a completed feature "deferred" or "a gap".
 - M25 roadmap and changelog describe only what is actually implemented.
 
+### Milestone 28 — Connection Pool Tuning ✅ (v3.2.0)
+
+**Goal:** Expose connection pool and TCP keep-alive knobs to operators without requiring code changes.
+
+| Task | File | Status |
+|------|------|--------|
+| Add `max_connections` field to `Config` | `src/config.rs` | ✅ done |
+| Add `keep_alive_secs` field to `Config` | `src/config.rs` | ✅ done |
+| Parse `SHAREPOINT_MAX_CONNECTIONS` env var | `src/config.rs` | ✅ done |
+| Parse `SHAREPOINT_KEEP_ALIVE_SECS` env var | `src/config.rs` | ✅ done |
+| Wire `pool_max_idle_per_host` into ClientBuilder | `src/client/mod.rs` | ✅ done |
+| Wire `tcp_keepalive` into ClientBuilder | `src/client/mod.rs` | ✅ done |
+| Add 2 new config tests | `src/config.rs` | ✅ done |
+
+Acceptance criteria:
+
+- Operators can cap idle connections per host without modifying code. ✅
+- Operators can set TCP keep-alive or disable it entirely via env vars. ✅
+- Default values (reqwest pool default, 90s keep-alive) are preserved when vars are unset. ✅
+
+### Milestone 29 — Power Automate HTTP Trigger Integration ✅ (v3.2.0)
+
+**Goal:** Add a first-class MCP tool that triggers Power Automate flows configured with an "HTTP request received" trigger, without SharePoint authentication headers interfering with the self-authenticating SAS token URL.
+
+| Task | File | Status |
+|------|------|--------|
+| Create `src/client/flows.rs` with `trigger_flow` | `src/client/flows.rs` | ✅ done |
+| Wire `pub mod flows` into `src/client/mod.rs` | `src/client/mod.rs` | ✅ done |
+| Add `TriggerFlowParams` struct | `src/server.rs` | ✅ done |
+| Add `sp_trigger_flow` MCP tool | `src/server.rs` | ✅ done |
+| Guard `sp_trigger_flow` with `guard_write!` | `src/server.rs` | ✅ done |
+| Add 3 wiremock tests | `src/client/flows.rs` | ✅ done |
+
+**Design note:** `trigger_flow` calls `send_with_retry` directly (for 429/503 resilience) but deliberately skips `apply_auth` — trigger URLs are self-authenticating via the embedded SAS token. Adding SharePoint auth headers would likely cause 403 responses from Power Automate.
+
+Acceptance criteria:
+
+- `sp_trigger_flow` POSTs JSON to any Power Automate HTTP trigger URL and returns status + body. ✅
+- No SharePoint authentication headers are added to the flow trigger request. ✅
+- Blocked in read-only mode; 4xx/5xx responses surface as `SpError::Http`. ✅
+- 202 Accepted (no body) and 200 with JSON body are both handled correctly. ✅
+
 ---
 
 ### Deferred or Explicitly Out of Scope
@@ -674,8 +716,6 @@ Acceptance criteria:
 
 These are genuine improvements, but they should not displace the parity milestones above:
 
-- **Connection pool tuning** — Expose `max_connections`, `keep_alive` config
-- **Power Automate integration** — Trigger flows from MCP tools
 - **Graph convenience bridge** — Optional SharePoint-adjacent Graph calls, such as DriveItem lookup, only after SharePoint REST parity is healthy
 
 ---
@@ -711,6 +751,8 @@ These are genuine improvements, but they should not displace the parity mileston
 | 25 — Advanced File, Batch, and Bulk Operations | v2.9.0 | ✅ |
 | 26 — Long-Tail SharePoint Domain Coverage | v3.0.0 | ✅ |
 | 27 — v3 Release Correctness | v3.1.0 | ✅ |
+| 28 — Connection Pool Tuning | v3.2.0 | ✅ |
+| 29 — Power Automate HTTP Trigger | v3.2.0 | ✅ |
 
 **Historical estimate through v1.0:** ~4–5 weeks of focused work.
 

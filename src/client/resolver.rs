@@ -477,6 +477,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let candidates = client.resolve_lists("tasks", 5).await.unwrap();
@@ -525,6 +527,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let candidates = client.resolve_lists("task", 2).await.unwrap();
@@ -556,6 +560,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let handle = make_handle("list", "Tasks");
@@ -576,6 +582,8 @@ mod tests {
             max_retries: 0,
             max_concurrent: 0,
             audit_log: false,
+        max_connections: 0,
+        keep_alive_secs: 90,
         };
         let client = SharePointClient::new(cfg).unwrap();
         let err = client.inspect_handle("not-a-handle").await.unwrap_err();
