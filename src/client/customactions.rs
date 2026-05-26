@@ -129,7 +129,7 @@ fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use serde_json::json;
     use crate::config::{AuthMode, Config};

@@ -2879,7 +2879,7 @@ impl SharePointServer {
 
     #[tool(description = "Execute multiple REST operations in a single batch HTTP request. operations is a JSON array where each item has 'op' ('get'|'post'|'patch'|'delete'), 'path' (relative to /_api), and optional 'body' (JSON object for post/patch). Returns one result per operation with status, body, and ok flag. Faster than individual calls for 3+ operations. SP 2016+ / SharePoint Online. Write operations (post/patch/delete) are blocked in read-only mode.")]
     async fn sp_execute_batch(&self, Parameters(p): Parameters<BatchExecuteParams>) -> CallToolResult {
-        use crate::client::batch::{BatchOp, BatchBuilder};
+        use crate::client::batch::{BatchBuilder};
         let arr = match p.operations.as_array() {
             Some(a) => a.clone(),
             None => return sp_err("operations must be a JSON array"),
