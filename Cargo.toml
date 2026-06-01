@@ -59,3 +59,13 @@ tower-http = { version = "0.5", features = ["cors"], optional = true }
 wiremock = "0.6"
 tokio-test = "0.4"
 assert-json-diff = "2"
+
+[[test]]
+name = "sandbox_coverage_cli"
+path = "tests/sandbox_coverage_cli.rs"
+harness = false
+
+[[test]]
+name = "mcp_server_cli"
+path = "tests/mcp_server_cli.rs"
+harness = false
